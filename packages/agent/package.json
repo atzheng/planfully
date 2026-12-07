@@ -15,7 +15,8 @@
     "test": "vitest run",
     "typecheck": "tsc -b",
     "build": "tsc -b",
-    "pack": "node scripts/pack.mjs"
+    "pack": "node scripts/pack.mjs",
+    "check-served": "node scripts/check-served.mjs"
   },
   "dependencies": {
     "@planfully/shared": "workspace:*",

@@ -5,21 +5,13 @@
 // Outputs:
 //   dist/pack/manifest.json            { file, path, hash, bytes } (read by the page/llms.txt build)
 //   dist/pack/planfully-agent-<hash>.tgz
-//   ../web/dist/agent/<same tgz>       only if the web build output exists, so the Worker serves it
-// Run it after `vite build` (which empties web/dist). It is idempotent.
+//   ../web/public/agent/<same tgz>     gitignored; vite copies it into dist/agent/ (old tgz cleared)
+// Runs first in the web build (so the hash is known at vite time). It is idempotent.
 
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import console from 'node:console';
 import process from 'node:process';
@@ -28,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(import.meta.url), '../..');
 const outDir = join(root, 'dist/pack');
-const webDist = resolve(root, '../web/dist');
+const publicAgent = resolve(root, '../web/public/agent'); // gitignored
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
@@ -87,12 +79,9 @@ const bytes = statSync(join(outDir, file)).size;
 const manifest = { file, path: `/agent/${file}`, hash, bytes };
 writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 
-if (existsSync(webDist)) {
-  const dest = join(webDist, 'agent');
-  rmSync(dest, { recursive: true, force: true });
-  mkdirSync(dest, { recursive: true });
-  copyFileSync(join(outDir, file), join(dest, file));
-  console.log(`agent: ${file} (${bytes} bytes) -> web/dist/agent/`);
-} else {
-  console.log(`agent: ${file} (${bytes} bytes); web/dist missing, not copied`);
-}
+// vite copies web/public into dist, so the tarball survives its emptyOutDir.
+const dest = join(publicAgent);
+rmSync(dest, { recursive: true, force: true });
+mkdirSync(dest, { recursive: true });
+copyFileSync(join(outDir, file), join(dest, file));
+console.log(`agent: ${file} (${bytes} bytes) -> web/public/agent/`);
