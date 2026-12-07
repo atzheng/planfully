@@ -1,14 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Ban, Check, ListFilter, Search, X } from 'lucide-react';
-import { EVENT_TYPES, type EventType } from '@planfully/shared';
-import { useTrip } from '../trip/store';
-import { Badge } from '../ui/Badge';
-import { Button, type ButtonSize } from '../ui/Button';
-import { IconButton } from '../ui/IconButton';
-import { Input } from '../ui/Input';
-import { Popover } from '../ui/Popover';
-import { Sheet } from '../ui/Sheet';
 import {
+  EVENT_TYPES,
   NEXT_CHIP_STATE,
   activeFilterCount,
   chipState,
@@ -16,8 +9,16 @@ import {
   isFilterActive,
   withChipState,
   type ChipState,
-  type FilterApi,
-} from './filter';
+  type EventType,
+} from '@planfully/shared';
+import { useTrip } from '../trip/store';
+import { Badge } from '../ui/Badge';
+import { Button, type ButtonSize } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { Input } from '../ui/Input';
+import { Popover } from '../ui/Popover';
+import { Sheet } from '../ui/Sheet';
+import type { FilterApi } from './filter';
 import styles from './FilterControls.module.css';
 
 const PHONE_QUERY = '(max-width: 719px)';

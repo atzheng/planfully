@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Event, RosterMember } from '@planfully/shared';
-import type { Filter } from '../filters/filter';
+import type { Event, Filter, RosterMember } from '@planfully/shared';
 import { buildItinerary, describeFilter, latinSafe, pdfFileName } from './pdf';
 
 const NO_FILTER: Filter = { q: '', types: [], who: [], cancelled: false };

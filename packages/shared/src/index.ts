@@ -4,3 +4,6 @@ export * from './records';
 export * from './time';
 export * from './crypto';
 export * from './fold';
+export * from './api';
+export * from './filter';
+export * from './open';

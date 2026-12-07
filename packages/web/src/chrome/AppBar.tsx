@@ -25,7 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { FilterButton, SearchField, useIsPhone } from '../filters/FilterControls';
-import { filterSummary, useFilterState } from '../filters/filter';
+import { filterSummary } from '@planfully/shared';
+import { useFilterState } from '../filters/filter';
 import { useExport } from '../export/useExport';
 import { AddReceiptAction, type ReceiptPicker } from '../event/UploadButtons';
 import { booleanCodec, stringCodec, useQueryState } from '../lib/queryState';
