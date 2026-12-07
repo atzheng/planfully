@@ -555,6 +555,25 @@ test('review: at 375px blocks keep width with 2 rails, capped columns and deep c
   }
 });
 
+test('30 overlapping rails in a 140px lane: blocks keep non-negative width inside the lane', () => {
+  const lane = 140;
+  const evs = [];
+  for (let i = 0; i < 30; i++)
+    evs.push(ev('2026-06-01T00:00', `2026-06-0${(i % 5) + 3}T00:00`, { type: 'lodging' }));
+  for (let i = 0; i < 6; i++) evs.push(ev('2026-06-02T10:00', '2026-06-02T12:00'));
+  const { blocks } = layoutEvents(evs, scale, none, maxColumnsForWidth(lane), lane);
+  expect(blocks.filter((x) => x.rail)).toHaveLength(30);
+  const flat = blocks.filter((x) => !x.rail);
+  expect(flat).toHaveLength(6);
+  for (const b of flat) {
+    const g = blockGeometry(b, lane);
+    expect(g.x1 - g.x0, JSON.stringify(b)).toBeGreaterThanOrEqual(0);
+    expect(g.x0).toBeGreaterThanOrEqual(0);
+    expect(g.x1).toBeLessThanOrEqual(lane);
+    expect(b.railInset).toBeLessThanOrEqual(lane - 32);
+  }
+});
+
 test('railInset is the cluster maximum, so right edges line up', () => {
   const hotel = ev('2026-06-01T08:00', '2026-06-03T00:00', { type: 'lodging' });
   const a = ev('2026-06-01T07:00', '2026-06-01T12:00');
