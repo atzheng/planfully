@@ -21,6 +21,7 @@ import {
   rosterError,
   updateMember,
 } from './logic';
+import { LinksSection } from './LinksSection';
 import styles from './Settings.module.css';
 
 function BackHeader({ to }: { to: { pathname: string; hash: string } }) {
@@ -313,6 +314,8 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
             help="Forward receipts here. They are filed as receipts without parsing."
           />
         </section>
+
+        <LinksSection />
 
         <p className={styles.hint}>
           Traveller names and allowed senders are stored unencrypted on the server, because it needs
