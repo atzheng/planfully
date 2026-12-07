@@ -18,11 +18,11 @@ import {
   decodeSecret,
   deriveTripKeys,
   fold,
-  fromBase64,
-  openJson,
+  getAllRecords,
+  openRecords,
+  StalledError,
   sealJson,
   toBase64,
-  RecordBodySchema,
   type Event,
   type OpenedRecord,
   type StoredRecord,
@@ -116,33 +116,10 @@ export type TripStore = StoreApi<TripState> & { start(): void; stop(): void };
 
 type Auth = { tripId: string; accessToken: string };
 
-const MAX_PAGES = 1000;
-
 /** How long the first load waits for the offline cache before going to the network. */
 const HYDRATE_MAX_MS = 1500;
 
-/** Open and validate stored records; returns the good ones and the number skipped. */
-export async function openRecords(
-  privateKey: Uint8Array,
-  stored: StoredRecord[],
-): Promise<{ opened: OpenedRecord[]; skipped: number }> {
-  const opened: OpenedRecord[] = [];
-  let skipped = 0;
-  for (const r of stored) {
-    try {
-      const raw = await openJson<unknown>(privateKey, fromBase64(r.ciphertext));
-      const parsed = RecordBodySchema.safeParse(raw);
-      if (!parsed.success) {
-        skipped++;
-        continue;
-      }
-      opened.push({ seq: r.seq, dedupe: r.dedupe, createdAt: r.createdAt, body: parsed.data });
-    } catch {
-      skipped++;
-    }
-  }
-  return { opened, skipped };
-}
+export { openRecords };
 
 function mergeRecords(have: OpenedRecord[], add: OpenedRecord[]): OpenedRecord[] {
   if (add.length === 0) return have;
@@ -151,8 +128,6 @@ function mergeRecords(have: OpenedRecord[], add: OpenedRecord[]): OpenedRecord[]
   if (fresh.length === 0) return have;
   return [...have, ...fresh].sort((a, b) => a.seq - b.seq);
 }
-
-class StalledError extends Error {}
 
 export { isTempSeq };
 
@@ -270,25 +245,8 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
   const store = createStore<TripState>((set, get) => {
     // Pages through records since `since`, opening as it goes.
     async function fetchAll(keys: TripKeys, a: Auth, since: number) {
-      let cursor = since;
-      const opened: OpenedRecord[] = [];
-      const stored: StoredRecord[] = [];
-      let skipped = 0;
-      for (let i = 0; i < MAX_PAGES; i++) {
-        const page = await api.getRecords(a, cursor);
-        stored.push(...page.records);
-        const r = await openRecords(keys.privateKey, page.records);
-        opened.push(...r.opened);
-        skipped += r.skipped;
-        const next = Math.max(cursor, page.latestSeq);
-        if (!page.more) {
-          cursor = next;
-          break;
-        }
-        // More pages promised but no progress: bail out instead of hammering the server.
-        if (page.records.length === 0 && next <= cursor) throw new StalledError();
-        cursor = next;
-      }
+      const { records: stored, cursor } = await getAllRecords(api, a, since);
+      const { opened, skipped } = await openRecords(keys.privateKey, stored);
       return { opened, skipped, cursor, stored };
     }
 

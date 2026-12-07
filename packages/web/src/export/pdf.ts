@@ -7,8 +7,8 @@ import {
   toInstant,
   type Event,
   type RosterMember,
+  type Filter,
 } from '@planfully/shared';
-import type { Filter } from '../filters/filter';
 import { participantNames } from '../event/format';
 import { eventKindLabel } from '../timeline/model';
 import {
