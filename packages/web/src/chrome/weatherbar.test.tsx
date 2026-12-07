@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { AppBar } from './AppBar';
-import { UNITS_KEY } from '../weather/units';
+import { UNITS_KEY } from '@planfully/shared';
 import { setUnitSystem } from '../weather/useUnits';
 
 const state = { status: 'ready', error: null, meta: null, events: [], pending: 0 };

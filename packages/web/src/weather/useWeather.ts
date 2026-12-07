@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTrip } from '../trip/store';
 import {
-  clampWindow,
   EMPTY_SERIES,
+  HOUR_MS,
+  clampWindow,
   fetchLocation,
+  hourlyLocations,
   sliceSegment,
   type HourlySeries,
-} from './openMeteo';
-import { HOUR_MS, hourlyLocations, type WeatherSegment } from './resolve';
+  type WeatherSegment,
+} from '@planfully/shared';
 
 /** 'empty' = loaded but no forecast for this segment (past, beyond the horizon, or no data). */
 export type SegmentStatus = 'loading' | 'ready' | 'error' | 'empty';

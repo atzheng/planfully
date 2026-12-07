@@ -90,6 +90,16 @@ export function help(): Json {
           '{ window, minHours, gaps: [{ from, to, hours, previous?, next? }], nightsWithoutLodging: [DATE] }. Gaps are stretches of at least H hours (default 3) with no event (lodging does not count as busy). A DATE is read in --tz, default the zone most events use. A DATE --to is inclusive.',
       },
       {
+        name: 'weather',
+        usage: 'weather <DATE|INSTANT> [--units metric|imperial] [--tz ZONE]',
+        flags: {
+          '--units': 'metric (C, km/h, mm; default) or imperial (F, mph, in)',
+          '--tz': 'zone a DATE is read in (default: the zone most events start in, else UTC)',
+        },
+        output:
+          '{ date | at, tz, units, hours: [{ at: {local, tz, utc}, place: {name, lat, lng}, temp, wind, precip }], reason?, note? }. One entry per hour (a DATE is that local day; an INSTANT is its hour) at the place the trip is for that hour: the located event in progress, else the most recent one, else the next. Same places as the web weather strip. Forecast from Open-Meteo covers today (UTC) through 15 days ahead; outside that, hours is empty and reason says why (before-forecast, beyond-forecast, no-located-events, no-data). Weather is public data, not trip data.',
+      },
+      {
         name: 'attachment',
         usage: 'attachment <eventId> <attachmentId> --out <path>',
         output:
