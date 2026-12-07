@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 import { dayItinerary } from '../src/day';
 import { findGaps } from '../src/gaps';
 import { nextUp } from '../src/next';
-import { aliasIndex } from '../src/resolve';
 import { parseTripUrl } from '../src/url';
 import { dropEmpty } from '../src/compact';
 import { cancelled, dinner, ev, fixtureEvents, hotel, museum } from './helpers';
@@ -35,6 +34,19 @@ describe('day', () => {
       '2026-06-03',
     );
     expect(ids(d.events)).toEqual(['x', 'e-dinner']);
+  });
+
+  test('an overnight event ending exactly at 00:00 is not continuing on that date', () => {
+    const night = ev({
+      id: 'night',
+      name: 'Night train',
+      type: 'transit',
+      start: { local: '2026-06-03T22:00', tz: 'Europe/Paris' },
+      end: { local: '2026-06-04T00:00', tz: 'Europe/Paris' },
+    });
+    expect(dayItinerary([night], '2026-06-04').continuing).toEqual([]);
+    const later = { ...night, end: { local: '2026-06-04T00:01', tz: 'Europe/Paris' } };
+    expect(ids(dayItinerary([later], '2026-06-04').continuing)).toEqual(['night']);
   });
 
   test('a multi-day non-lodging event shows as continuing', () => {
@@ -127,35 +139,6 @@ describe('gaps', () => {
     const r = findGaps([hotel], win('2026-06-03T00:00:00Z', '2026-06-03T12:00:00Z'), 3);
     expect(r.gaps).toHaveLength(1);
     expect(r.nightsWithoutLodging).toEqual([]);
-  });
-});
-
-describe('alias index', () => {
-  test('resolves aliases from a shared dedupe tag and from compaction aliases', () => {
-    const e = ev({ id: 'canon', name: 'X' });
-    const rec = (seq: number, id: string, dedupe: string | null, aliases?: string[]) => ({
-      seq,
-      dedupe,
-      createdAt: '2026-05-01T00:00:00.000Z',
-      body: {
-        kind: 'put' as const,
-        event: ev({ id, name: 'X' }),
-        ...(aliases ? { compaction: { firstSeq: 1, throughSeq: seq, aliases } } : {}),
-      },
-    });
-    const idx = aliasIndex(
-      [e],
-      [
-        rec(1, 'canon', 'tag'),
-        rec(2, 'second', 'tag'),
-        rec(3, 'canon', null, ['third', 'attachment-removed:canon:zzz']),
-      ],
-    );
-    expect(idx.resolve('canon')).toBe(e);
-    expect(idx.resolve('second')).toBe(e);
-    expect(idx.resolve('third')).toBe(e);
-    expect(idx.resolve('nope')).toBeUndefined();
-    expect(idx.aliasesOf(e)).toEqual(['second', 'third']);
   });
 });
 

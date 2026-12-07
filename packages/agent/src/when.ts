@@ -39,7 +39,14 @@ export function isoUtc(ms: number): string {
 }
 
 export function validZone(tz: string): boolean {
-  return DateTime.local().setZone(tz).isValid;
+  if (!DateTime.local().setZone(tz).isValid) return false;
+  try {
+    // Luxon also accepts 'local' and 'UTC+2'; the formatter used for output does not.
+    new Intl.DateTimeFormat('en-CA', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Start of a calendar date in a zone, as epoch ms. */

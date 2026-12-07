@@ -2,10 +2,9 @@ import {
   ApiError,
   StalledError,
   createApiClient,
-  deriveTripKeys,
+  eventIdMap,
   getAllRecords,
   openTrip,
-  toBase64Url,
   type ApiClient,
   type Event,
   type FetchLike,
@@ -14,8 +13,8 @@ import {
   type TripMeta,
 } from '@planfully/shared';
 import { CliError } from './errors';
-import { registerSecret, safeMessage } from './redact';
-import type { TripUrl } from './url';
+import type { Access } from './access';
+import { safeMessage } from './redact';
 
 export type Trip = {
   meta: TripMeta;
@@ -23,9 +22,13 @@ export type Trip = {
   opened: OpenedRecord[];
   /** Records that could not be decrypted or validated. */
   skipped: number;
+  /** Every event id (canonical and alias) to its canonical id. */
+  idMap: Map<string, string>;
   client: ApiClient;
   auth: TripAuth;
   privateKey: Uint8Array;
+  publicKey: Uint8Array;
+  role: Access['role'];
 };
 
 /** Turns an API or network failure into a CliError with a clear, secret-free message. */
@@ -35,7 +38,7 @@ export function mapError(e: unknown, origin: string): CliError {
     if (e.status === 401 || e.status === 403) {
       return new CliError(
         'unauthorized',
-        'The server rejected the key (HTTP 401). The secret after # in the URL is wrong, incomplete, or the link was revoked.',
+        'The server rejected the request (HTTP 401). Either the secret after # in the URL is wrong or incomplete, the trip id in the URL is wrong, or the link was revoked or has expired.',
       );
     }
     if (e.status === 404) {
@@ -56,19 +59,26 @@ export function mapError(e: unknown, origin: string): CliError {
 }
 
 /** One full sync: trip meta, every record, decrypt, fold. Nothing is cached or written. */
-export async function loadTrip(url: TripUrl, fetchFn: FetchLike | undefined): Promise<Trip> {
-  const keys = await deriveTripKeys(url.secret);
-  // Derived material must never be printed either.
-  registerSecret(keys.accessToken);
-  registerSecret(toBase64Url(keys.privateKey));
-  const client = createApiClient({ baseUrl: url.origin, fetch: fetchFn });
-  const auth: TripAuth = { tripId: url.tripId, accessToken: keys.accessToken };
+export async function loadTrip(access: Access, fetchFn: FetchLike | undefined): Promise<Trip> {
+  const client = createApiClient({ baseUrl: access.origin, fetch: fetchFn });
+  const auth: TripAuth = { tripId: access.tripId, accessToken: access.accessToken };
   try {
     const meta = await client.getTrip(auth);
     const { records } = await getAllRecords(client, auth, 0);
-    const { events, opened, skipped } = await openTrip(keys.privateKey, records);
-    return { meta, events, opened, skipped, client, auth, privateKey: keys.privateKey };
+    const { events, opened, skipped } = await openTrip(access.privateKey, records);
+    return {
+      meta,
+      events,
+      opened,
+      skipped,
+      idMap: eventIdMap(opened),
+      client,
+      auth,
+      privateKey: access.privateKey,
+      publicKey: access.publicKey,
+      role: access.role,
+    };
   } catch (e) {
-    throw mapError(e, url.origin);
+    throw mapError(e, access.origin);
   }
 }

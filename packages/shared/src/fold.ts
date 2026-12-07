@@ -263,6 +263,19 @@ export function fold(records: OpenedRecord[]): Event[] {
   );
 }
 
+/**
+ * Every event id in the log (canonical and alias) mapped to its group's canonical id, using the
+ * same grouping as `fold`. Groups whose event ended up deleted are included; callers look the
+ * canonical id up in the folded events.
+ */
+export function eventIdMap(records: OpenedRecord[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const g of buildGroups(sortedForReplay(records))) {
+    for (const id of g.ids) out.set(id, g.canonicalId);
+  }
+  return out;
+}
+
 export interface CompactionPlan {
   write: { body: RecordBody; dedupe: string | null };
   deleteSeqs: number[];

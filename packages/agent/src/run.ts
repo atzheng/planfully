@@ -16,7 +16,7 @@ import { CliError, usageError } from './errors';
 import { help } from './help';
 import { loadTrip } from './load';
 import { redact, registerSecret, safeMessage } from './redact';
-import { parseTripUrl } from './url';
+import { resolveAccess } from './access';
 
 export type Deps = {
   env: Record<string, string | undefined>;
@@ -46,8 +46,10 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     if (args[0] !== undefined && looksLikeUrl(args[0])) urlArg = args.shift();
     else urlArg = deps.env['PLANFULLY_TRIP_URL'];
     // Register before anything can fail, so no error message can carry the key.
-    const hash = urlArg?.indexOf('#') ?? -1;
-    if (urlArg && hash >= 0) registerSecret(urlArg.slice(hash + 1));
+    for (const a of [...argv, deps.env['PLANFULLY_TRIP_URL'] ?? '']) {
+      const hash = a.indexOf('#');
+      if (hash >= 0) registerSecret(a.slice(hash + 1));
+    }
 
     const command = args.shift();
     if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
@@ -62,9 +64,8 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
         'No trip URL. Pass it as the first argument ("https://host/t/<id>#<key>") or set PLANFULLY_TRIP_URL.',
       );
     }
-    const url = parseTripUrl(urlArg);
-    const trip = await loadTrip(url, deps.fetch);
-    const ctx: Ctx = { now: deps.now, writeFile: deps.writeFile };
+    const ctx: Ctx = { fetch: deps.fetch, now: deps.now, writeFile: deps.writeFile };
+    const trip = await loadTrip(await resolveAccess(urlArg), ctx.fetch);
 
     let out;
     switch (command) {

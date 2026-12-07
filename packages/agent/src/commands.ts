@@ -1,7 +1,14 @@
 // Command implementations: parse flags, call the pure modules, shape the output.
 
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { ApiError, dayKey, eventInterval, open, type Event } from '@planfully/shared';
+import {
+  ApiError,
+  dayKey,
+  type FetchLike,
+  eventInterval,
+  open,
+  type Event,
+} from '@planfully/shared';
 import { compactEvent, dropEmpty, fullEvent, namesFor, type Json } from './compact';
 import { dayItinerary } from './day';
 import { CliError, usageError } from './errors';
@@ -9,7 +16,6 @@ import { findGaps } from './gaps';
 import type { Trip } from './load';
 import { nextUp } from './next';
 import { selectEvents, type EventsFlags } from './query';
-import { aliasIndex } from './resolve';
 import {
   isValidDate,
   isoUtc,
@@ -21,6 +27,7 @@ import {
 } from './when';
 
 export type Ctx = {
+  fetch: FetchLike | undefined;
   now: () => number;
   writeFile: (path: string, bytes: Uint8Array) => Promise<void>;
 };
@@ -64,6 +71,13 @@ function int(raw: string | undefined, flag: string, def: number, min: number): n
   return n;
 }
 
+/** Set when records exist but none could be opened (usually a wrong key for an old link or damaged data). */
+function warningFor(trip: Trip): string | undefined {
+  return trip.skipped > 0 && trip.opened.length === 0
+    ? `None of the ${trip.skipped} stored records could be decrypted, so the trip looks empty. The key in the URL may not match this trip, or the data is damaged.`
+    : undefined;
+}
+
 export function summary(trip: Trip): Json {
   const live = trip.events.filter((e) => e.status !== 'cancelled');
   const counts: Record<string, number> = {};
@@ -96,6 +110,7 @@ export function summary(trip: Trip): Json {
       unscheduled: live.filter((e) => !e.start).length,
       needsReview: live.filter((e) => e.needsReview).length,
       skippedRecords: trip.skipped,
+      warning: warningFor(trip),
     }) ?? {}
   );
 }
@@ -142,6 +157,7 @@ export function eventsCmd(trip: Trip, args: string[]): Json {
       nextOffset: offset + page.length < sel.total ? offset + page.length : undefined,
       events: page.map((e) => compactEvent(e, names)),
       skippedRecords: trip.skipped,
+      warning: warningFor(trip),
     }) ?? {}
   );
 }
@@ -149,10 +165,9 @@ export function eventsCmd(trip: Trip, args: string[]): Json {
 export function eventCmd(trip: Trip, args: string[]): Json {
   const { positionals } = parse(args, {}, 1, 1, 'event <id>');
   const id = positionals[0] ?? '';
-  const idx = aliasIndex(trip.events, trip.opened);
-  const e = idx.resolve(id);
+  const e = findEvent(trip, id);
   if (!e) throw new CliError('not_found', `No event with id ${id}. List ids with: events`);
-  return fullEvent(e, namesFor(trip.meta.roster), idx.aliasesOf(e));
+  return fullEvent(e, namesFor(trip.meta.roster), aliasesOf(trip, e));
 }
 
 export function dayCmd(trip: Trip, args: string[]): Json {
@@ -288,7 +303,7 @@ export async function attachmentCmd(trip: Trip, args: string[], ctx: Ctx): Promi
       'attachment needs --out <path>. Usage: attachment <eventId> <attachmentId> --out <path>',
     );
   const [eventId = '', attId = ''] = positionals;
-  const e = aliasIndex(trip.events, trip.opened).resolve(eventId);
+  const e = findEvent(trip, eventId);
   if (!e) throw new CliError('not_found', `No event with id ${eventId}. List ids with: events`);
   const att = e.attachments.find((a) => a.id === attId);
   if (!att) {
@@ -322,4 +337,17 @@ export function mainZone(events: readonly Event[]): string {
   }
   const best = [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   return best?.[0] ?? 'UTC';
+}
+
+/** An event by canonical id or alias (the shared fold's grouping, via `eventIdMap`). */
+export function findEvent(trip: Pick<Trip, 'events' | 'idMap'>, id: string): Event | undefined {
+  const canonical = trip.idMap.get(id) ?? id;
+  return trip.events.find((e) => e.id === canonical);
+}
+
+function aliasesOf(trip: Pick<Trip, 'idMap'>, e: Event): string[] {
+  return [...trip.idMap]
+    .filter(([id, canon]) => canon === e.id && id !== e.id)
+    .map(([id]) => id)
+    .sort();
 }

@@ -1,5 +1,9 @@
 import { filterEvents, splitSigned, type Filter } from '@planfully/shared';
 import { describe, expect, test } from 'vitest';
+import { mkdtemp, mkdir, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeOutFile } from '../src/fsout';
 import { run } from '../src/run';
 import {
   ATT_ID,
@@ -325,6 +329,34 @@ describe('errors', () => {
     expect(errOf(g.err.join(''))).toMatchObject({ code: 'network' });
   });
 
+  test('--tz that luxon accepts but Intl rejects is a usage error, not a crash', async () => {
+    for (const tz of ['UTC+2', 'local', 'Mars/Base']) {
+      const f = await makeFixture();
+      const code = await run(
+        [f.url, 'gaps', '--from', '2026-06-01', '--to', '2026-06-02', '--tz', tz],
+        f.deps,
+      );
+      expect(code).toBe(2);
+      expect(errOf(f.err.join('')).code).toBe('usage');
+    }
+  });
+
+  test('a 401 says the key, the trip id or the link may be wrong', async () => {
+    const f = await makeFixture({ clientSecret: new Uint8Array(32).fill(5) });
+    await runJson(f, ['summary']);
+    expect(errOf(f.err.join('')).error).toMatch(/trip id.*revoked or has expired/);
+  });
+
+  test('all records unopenable: summary and events carry a warning', async () => {
+    const f = await makeFixture({ events: [], junk: 2 });
+    expect((await runJson(f, ['summary'])).json.warning).toMatch(/could be decrypted/);
+    const g = await makeFixture({ events: [], junk: 2 });
+    expect((await runJson(g, ['events'])).json).toMatchObject({ skippedRecords: 2 });
+    expect(
+      (await runJson(await makeFixture({ junk: 1 }), ['summary'])).json.warning,
+    ).toBeUndefined();
+  });
+
   test('unopenable records are counted, not fatal', async () => {
     const f = await makeFixture({ junk: 3 });
     const { json } = await runJson(f, ['events']);
@@ -401,6 +433,25 @@ describe('secret handling', () => {
     expect(err).not.toContain(f.secret);
     expect(err).not.toContain('    at ');
     expect(JSON.parse(err).code).toBe('internal');
+  });
+
+  test('the secret is redacted when it appears in a later argument', async () => {
+    const f = await makeFixture();
+    await run([f.url, 'event', `x#${f.secret}`], f.deps);
+    expect(f.err.join('')).not.toContain(f.secret);
+  });
+
+  test('--out: file mode 0600; a directory is a usage error', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pf-agent-'));
+    const file = join(dir, 'a.bin');
+    await writeOutFile(file, PDF_BYTES);
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect(Array.from(await readFile(file))).toEqual(Array.from(PDF_BYTES));
+    await mkdir(join(dir, 'sub'));
+    await expect(writeOutFile(join(dir, 'sub'), PDF_BYTES)).rejects.toMatchObject({
+      code: 'usage',
+      exit: 2,
+    });
   });
 
   test('no disk writes other than the requested attachment', async () => {

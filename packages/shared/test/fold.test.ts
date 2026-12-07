@@ -1,7 +1,13 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- test assertions on known fixtures */
 import { describe, expect, it } from 'vitest';
 import { fold as legacyFold } from './legacyFold';
-import { fold, planCompaction, TOMBSTONE_PREFIX, type CompactionPlan } from '../src/fold';
+import {
+  eventIdMap,
+  fold,
+  planCompaction,
+  TOMBSTONE_PREFIX,
+  type CompactionPlan,
+} from '../src/fold';
 import { RecordBodySchema, type OpenedRecord, type RecordBody } from '../src/records';
 import type { Attachment, Event } from '../src/schema';
 import { flightEvent, lodgingEvent } from './fixtures';
@@ -809,5 +815,26 @@ describe('compaction marker schema', () => {
     expect(RecordBodySchema.safeParse(body).success).toBe(false);
     body.compaction.firstSeq = 4;
     expect(RecordBodySchema.safeParse(body).success).toBe(true);
+  });
+});
+
+describe('eventIdMap', () => {
+  it('maps canonical ids and aliases (shared tag, shared id, compaction aliases) to the canonical id', () => {
+    const map = eventIdMap([
+      put(1, ev('a'), 'tag'),
+      put(2, ev('b'), 'tag'),
+      put(3, ev('c')),
+      rec(4, {
+        kind: 'put',
+        event: ev('c'),
+        compaction: { firstSeq: 3, throughSeq: 4, aliases: ['d', TOMBSTONE_PREFIX + 'c:x'] },
+      }),
+    ]);
+    expect(map.get('a')).toBe('a');
+    expect(map.get('b')).toBe('a');
+    expect(map.get('c')).toBe('c');
+    expect(map.get('d')).toBe('c');
+    expect(map.has(TOMBSTONE_PREFIX + 'c:x')).toBe(false);
+    expect(map.get('zzz')).toBeUndefined();
   });
 });

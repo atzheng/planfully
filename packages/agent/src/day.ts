@@ -35,7 +35,7 @@ export function dayItinerary(events: readonly Event[], date: string): Day {
     .filter((e) => {
       if (e.type === 'lodging' || !e.start || !e.end) return false;
       const iv = eventInterval(e);
-      return !!iv && dayKey(e.start) < date && dayKey(e.end) >= date && iv.end > iv.start;
+      return !!iv && dayKey(e.start) < date && e.end.local > `${date}T00:00` && iv.end > iv.start;
     })
     .sort(byStart);
   const lodging = scheduled.filter((e) => coversNight(e, date)).sort(byStart);

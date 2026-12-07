@@ -11,7 +11,7 @@ A trip tracker: forward booking emails to a per-trip address, an LLM turns them 
 | LLM | Claude Haiku 5.5 (`claude-haiku-5-5`), structured output, PDFs and images passed natively |
 | Inbound senders | Per-trip allowlist; everything else is dropped before any LLM call |
 | Trip creation | Admin only (admin secret held by the owner) |
-| Sharing | One full-access link per trip (view + edit) |
+| Sharing | The trip URL is the owner link (full access). The owner can create extra revocable links, each read-only or read-write, optionally expiring (section 3) |
 | Participants | Per-trip roster; the LLM maps names in emails onto it |
 | Rebooked/duplicate emails | Auto-merge on type + confirmation number; cancellations mark the event cancelled |
 | Web edits | Edit/delete events, add events manually, upload files directly |
@@ -32,6 +32,7 @@ A trip tracker: forward booking emails to a per-trip address, an LLM turns them 
 - `allowed_senders` — list of email addresses
 - `roster` — list of `{id, name, aliases[]}`
 - `name`, `created_at`
+- extra links, one row each in `trip_links`: `link_id`, `role`, `label`, `token_hash`, `wrapped_key` (the trip private key sealed under the link's own key, opaque to the server), `allow_attachments`, `created_at`, `expires_at`, `revoked_at`
 
 ### Event (encrypted)
 
@@ -72,6 +73,23 @@ Times are stored as local time plus zone so a flight shows departure and arrival
 
 Losing the URL loses the trip. There is no recovery.
 
+### Extra links (revocable)
+
+The trip URL above is the **owner link**. It is the only link that can manage other links, and it cannot be revoked. The owner can mint more links from trip settings; each has its own random 32-byte `linkSecret` and the same URL format, `https://<app>/t/<tripId>#<linkSecret>`.
+
+- From `linkSecret`, via HKDF: an **access token** (same derivation as the owner's, info `planfully/access/v1`) and a **wrapping key** (info `planfully/wrap/v1`).
+- The owner's browser wraps the trip private key with the wrapping key (AES-256-GCM) and uploads the link's role, label, expiry, attachment flag, token hash and the wrapped key. The server stores only the hash and the wrapped key. It still cannot decrypt anything, and the wrapping key cannot be derived from the token the server sees.
+- Opening any trip URL: derive the token, call `GET /api/trips/:id`. The response says which role the token has. An owner derives the private key from the fragment as before. Any other link receives its wrapped key and unwraps it with the wrapping key derived from the fragment. The public key (needed to write) is derived from the private key.
+- Roles: **owner** (everything, including link management), **write** (everything except link management), **read** (GET routes only; the trip email address and allowed-senders list are withheld; web and agent never write). A link can also be created with attachments off, which blocks attachment downloads (and uploads) for that link, whatever its role. The full per-route table is in `CONTRACTS.md` section 11.
+- Expiry: 7 days, 30 days or never. **Revoking** (owner only) or expiry makes the server reject the link's token with the same 401 as a wrong token and stop serving its wrapped key.
+- Offline: a link trip is cached like an owner trip (link secret plus wrapped key). A 401 on sync marks the cached trip as "link no longer works".
+
+**Limitation, stated in the UI too.** Anyone who opened a link while it was valid held the trip private key and may have saved the decrypted data or the key. Revocation stops all future access through Planfully, but it cannot recall what was already seen. Roles and the attachment flag are enforced by the server, not by cryptography: a read-link holder can decrypt everything it can download, and could seal records if it bypassed the server. A leaked **owner** link cannot be revoked at all.
+
+**Future work: key rotation.** For a full cutoff the owner's browser would generate a new key pair, download and open every record and attachment, re-seal them all to the new public key, replace the trip's public key and owner token hash (a new owner URL), and re-wrap the private key for each link the owner chooses to keep. Links not re-wrapped die. This is not specified in `CONTRACTS.md` yet.
+
+**Agents.** Give an agent a read-only link, not the owner link. If it leaks or misbehaves, revoke that one link.
+
 ## 4. Storage: append-only encrypted log
 
 Because the Worker cannot decrypt, it cannot update an event in place. Each trip is a log of sealed records, one D1 row each: `(trip_id, seq, dedupe, ciphertext, created_at)`. `seq` is a per-trip counter, so the browser syncs with "everything after seq N". Attachments and raw emails are too large for rows and live in R2. Record kinds (inside the ciphertext):
@@ -102,13 +120,15 @@ CPU budget: the Workers free plan allows about 10 ms of CPU per invocation. Keep
 | Route | Auth | Purpose |
 |---|---|---|
 | `POST /api/trips` | admin secret | create trip: name, public key, access-token hash, roster, allowlist |
-| `GET /api/trips/:id` | access token | metadata: name, address, roster, allowlist |
-| `PATCH /api/trips/:id` | access token | edit roster and allowlist |
-| `GET /api/trips/:id/records?since=` | access token | sealed records |
-| `POST /api/trips/:id/records` | access token | append a sealed record (edits, manual events) |
-| `DELETE /api/trips/:id/records/:rid` | access token | compaction |
-| `GET/PUT /api/trips/:id/blobs/:bid` | access token | sealed attachments |
-| `GET /api/trips/:id/geocode` | access token | proxy to Google Geocoding for manual events |
+| `GET /api/trips/:id` | any link | metadata plus the caller's `role`; wrapped key and attachment flag for non-owner links |
+| `PATCH /api/trips/:id` | owner or write | edit name, roster and allowlist |
+| `GET /api/trips/:id/records?since=` | any link | sealed records |
+| `POST /api/trips/:id/records` | owner or write | append a sealed record (edits, manual events) |
+| `DELETE /api/trips/:id/records/:rid` | owner or write | compaction |
+| `GET /api/trips/:id/blobs/:bid` | any link with attachments | sealed attachments |
+| `PUT /api/trips/:id/blobs/:bid` | owner or write, with attachments | upload sealed attachment |
+| `GET /api/trips/:id/geocode` | owner or write | proxy to Google Geocoding for manual events |
+| `GET/POST /api/trips/:id/links`, `DELETE /api/trips/:id/links/:linkId` | owner | list, create, revoke extra links |
 
 Request and response shapes are in `CONTRACTS.md` section 5.
 
@@ -119,7 +139,9 @@ React + TypeScript + Vite, one responsive app for desktop and phone.
 **Shared**
 - Filter bar on both views: name search, type, start/end range, participant. Filter state lives in the URL query so it survives reloads.
 - Event sheet on click: all fields, attachment links (decrypted in the browser on open), edit, delete.
-- Add event, upload file, trip settings (roster, allowed senders, trip address).
+- Add event, upload file, trip settings (roster, allowed senders, trip address, and for the owner a Links section).
+- Read-only links: every write affordance (add, edit, delete, upload, settings edits, and the trip address and allowed senders) is hidden, and the app never compacts or sends queued writes.
+- Links section (owner only): create a link with label, role, expiry (7 days, 30 days, never) and an attachments toggle; the URL is shown once, with a copy button; each link can be revoked after a confirmation. The section and the create dialog repeat the limitation above.
 - Export: PDF and `.ics` of the currently filtered events, both generated in the browser.
 
 **Timeline**
