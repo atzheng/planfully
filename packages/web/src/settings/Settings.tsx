@@ -100,7 +100,7 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
   const setMeta = useTrip((s) => s.setMeta);
 
   const [roster, setRoster] = useState<RosterMember[]>(meta.roster);
-  const [senders, setSenders] = useState<string[]>(meta.allowedSenders);
+  const [senders, setSenders] = useState<string[]>(meta.allowedSenders ?? []);
   const [newName, setNewName] = useState('');
   const [newSender, setNewSender] = useState('');
   const [rosterMsg, setRosterMsg] = useState<string | null>(null);
@@ -109,8 +109,8 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
   const [busy, setBusy] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const dirty = !sameJson(roster, meta.roster) || !sameJson(senders, meta.allowedSenders);
-  const { email, receipts } = tripEmails(meta.address, meta.domain);
+  const dirty = !sameJson(roster, meta.roster) || !sameJson(senders, meta.allowedSenders ?? []);
+  const { email, receipts } = tripEmails(meta.address ?? '', meta.domain);
   const back = { pathname: `/t/${encodeURIComponent(tripId)}`, hash };
 
   function onAddMember(e: FormEvent) {
@@ -156,7 +156,7 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
       );
       setMeta(updated);
       setRoster(updated.roster);
-      setSenders(updated.allowedSenders);
+      setSenders(updated.allowedSenders ?? []);
       setSaveMsg({ ok: true, text: 'Saved.' });
     } catch (err) {
       setSaveMsg({

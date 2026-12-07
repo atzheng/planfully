@@ -90,4 +90,5 @@ export const sampleTripMeta: TripMeta = {
   roster: [{ id: 'alice', name: 'Alice', aliases: ['Ali'] }],
   allowedSenders: ['alice@example.com'],
   createdAt: '2026-05-01T09:00:00.000Z',
+  role: 'owner',
 };

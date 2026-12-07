@@ -123,18 +123,58 @@ export const RosterMemberSchema = z.strictObject({
 });
 export type RosterMember = z.infer<typeof RosterMemberSchema>;
 
+export const TripRoleSchema = z.enum(['owner', 'write', 'read']);
+export type TripRole = z.infer<typeof TripRoleSchema>;
+export const LinkRoleSchema = z.enum(['read', 'write']);
+export type LinkRole = z.infer<typeof LinkRoleSchema>;
+
 export const TripMetaSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
-  address: z.string().min(1),
+  /** Absent for role 'read' (CONTRACTS.md section 11). */
+  address: z.string().min(1).optional(),
   domain: z.string().min(1),
   /** base64url */
   publicKey: z.string().min(1),
   roster: z.array(RosterMemberSchema),
-  allowedSenders: z.array(z.string()),
+  /** Absent for role 'read'. */
+  allowedSenders: z.array(z.string()).optional(),
   createdAt: z.string().min(1),
+  role: TripRoleSchema,
+  /** base64url; present for non-owner roles only. */
+  wrappedKey: z.string().min(1).optional(),
+  /** Present for non-owner roles only. */
+  allowAttachments: z.boolean().optional(),
 });
 export type TripMeta = z.infer<typeof TripMetaSchema>;
+
+/** Link label, 1-80 chars. */
+export const LinkLabelSchema = z.string().trim().min(1).max(80);
+
+export const TripLinkSchema = z.strictObject({
+  linkId: z.string().min(1),
+  role: LinkRoleSchema,
+  label: LinkLabelSchema,
+  allowAttachments: z.boolean(),
+  /** ISO 8601 UTC */
+  createdAt: z.string().min(1),
+  expiresAt: z.string().min(1).nullable(),
+  revokedAt: z.string().min(1).nullable(),
+});
+export type TripLink = z.infer<typeof TripLinkSchema>;
+
+export const CreateLinkRequestSchema = z.strictObject({
+  role: LinkRoleSchema,
+  label: LinkLabelSchema,
+  /** ISO 8601, must be in the future (checked by the server). */
+  expiresAt: z.string().min(1).optional(),
+  allowAttachments: z.boolean(),
+  /** hex SHA-256 of the link's access token */
+  tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
+  /** base64url, 61 bytes decoded (shape checked by the server) */
+  wrappedKey: z.string().min(1),
+});
+export type CreateLinkRequest = z.infer<typeof CreateLinkRequestSchema>;
 
 /** What the LLM parser returns per event (CONTRACTS.md section 6). */
 export const ParsedEventObjectSchema = z.strictObject({

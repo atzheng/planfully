@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import { requireTrip, type TripEnv } from './auth';
 import { blobsRouter } from './blobs';
 import { geocodeRouter } from './geocode';
+import { linksRouter } from './links';
 import { recordsRouter } from './records';
 import { tripsRouter } from './trips';
 
@@ -19,6 +20,7 @@ app.route('/api/trips', tripsRouter);
 app.route('/api/trips/:id/records', recordsRouter);
 app.route('/api/trips/:id/blobs', blobsRouter);
 app.route('/api/trips/:id/geocode', geocodeRouter);
+app.route('/api/trips/:id/links', linksRouter);
 
 app.notFound((c) => c.json({ error: 'not found' }, 404));
 
