@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Event, EventType, RosterMember } from '@planfully/shared';
+import { hourlyLocations, type Event, type EventType, type RosterMember } from '@planfully/shared';
 import { useFilteredEvents, useWhoSelection } from '../filters/filter';
 import { booleanCodec, stringCodec, useQueryState } from '../lib/queryState';
 import { useRegisterCentre } from '../event/AddEvent';
@@ -31,7 +31,6 @@ import {
 } from './labels';
 import { dayNight } from './sun';
 import type { DayNight } from './sun';
-import { hourlyLocations } from '../weather/resolve';
 import { Avatar } from '../ui/Avatar';
 import { Badge } from '../ui/Badge';
 import { anchorMsAt, scrollTopForAnchor } from './model';

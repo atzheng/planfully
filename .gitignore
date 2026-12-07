@@ -11,3 +11,4 @@ coverage/
 *.db
 .beads-credential-key
 .claude/worktrees/
+packages/web/public/agent/

@@ -45,6 +45,8 @@ export default defineConfig({
           '**/purify.es-*.js',
           '**/index.es-*.js',
           'fonts/**',
+          // The agent CLI tarball is fetched by npx, never by the app.
+          'agent/**',
           '**/fontCoverage.generated-*.js',
         ],
         navigateFallback: '/index.html',

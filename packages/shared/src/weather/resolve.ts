@@ -1,5 +1,5 @@
-import { eventInterval } from '@planfully/shared';
-import type { Event, Location } from '@planfully/shared';
+import type { Event, Location } from '../schema';
+import { eventInterval } from '../time';
 
 export const HOUR_MS = 3_600_000;
 

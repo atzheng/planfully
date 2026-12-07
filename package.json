@@ -14,7 +14,7 @@
     "build": "pnpm -r run build",
     "dev": "pnpm -r --parallel run dev",
     "seed": "pnpm --filter @planfully/worker seed --",
-    "deploy": "pnpm --filter @planfully/web run build && pnpm --filter @planfully/worker run deploy"
+    "deploy": "pnpm --filter @planfully/web run build && pnpm --filter @planfully/agent run check-served && pnpm --filter @planfully/worker run deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

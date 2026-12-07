@@ -10,6 +10,7 @@ import {
   gapsCmd,
   nextCmd,
   summary,
+  weatherCmd,
   type Ctx,
 } from './commands';
 import { CliError, usageError } from './errors';
@@ -27,7 +28,17 @@ export type Deps = {
   now: () => number;
 };
 
-export const COMMANDS = ['help', 'summary', 'events', 'event', 'day', 'next', 'gaps', 'attachment'];
+export const COMMANDS = [
+  'help',
+  'summary',
+  'events',
+  'event',
+  'day',
+  'next',
+  'gaps',
+  'weather',
+  'attachment',
+];
 
 const looksLikeUrl = (s: string) => /^https?:\/\//i.test(s);
 
@@ -86,6 +97,9 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
         break;
       case 'gaps':
         out = gapsCmd(trip, args);
+        break;
+      case 'weather':
+        out = await weatherCmd(trip, args, ctx);
         break;
       default:
         out = await attachmentCmd(trip, args, ctx);

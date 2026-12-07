@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HourlySeries } from '../weather/openMeteo';
+import type { HourlySeries } from '@planfully/shared';
 import {
   bucketize,
   buildStrip,
