@@ -195,6 +195,7 @@ toBase64 / fromBase64 / toBase64Url / fromBase64Url
 - Private key = HKDF-SHA256(secret, no salt, info `planfully/x25519/v1`, 32 bytes). Access token = base64url of HKDF-SHA256(secret, no salt, info `planfully/access/v1`, 32 bytes). `decodeSecret` rejects anything that is not 32 bytes. Test vectors: `packages/shared/test/vectors.json`.
 - Sealed format: `0x01 | ephemeralPublicKey(32) | nonce(12) | AES-256-GCM ciphertext+tag`. AES key = HKDF-SHA256(ikm = X25519(ephemeralPrivate, recipientPublic), salt = ephemeralPublic ‖ recipientPublic, info `planfully/seal/v1`).
 - X25519 and HKDF from `@noble`; AES-GCM and SHA-256 from `crypto.subtle` (native, so bulk work is cheap on Workers). No Node-only APIs.
+- Revocable links add `deriveLinkKeys`, `wrapPrivateKey`, `unwrapPrivateKey` and `derivePublicKey` to `crypto.ts` (section 11).
 - `dedupeTag` = hex HMAC-SHA256(dedupeKey, `${type}\n${normalised}`), normalised = confirmation uppercased with everything but A-Z0-9 removed.
 
 ## 5. HTTP API
@@ -213,6 +214,8 @@ JSON unless noted. Errors: `{ "error": string }` with a 4xx/5xx status. Trip rou
 | `PUT /api/trips/:id/blobs/:blobId`                         | raw bytes, `application/octet-stream`                          | 201                                                                                                    |
 | `GET /api/trips/:id/blobs/:blobId`                         |                                                                | raw bytes                                                                                              |
 | `GET /api/trips/:id/geocode?q=`                            |                                                                | `{ results: Location[] }`                                                                              |
+
+Which role each route needs, the `role` field on `TripMeta` and the link routes are in section 11. The table above shows the owner's view; a non-owner token can get 403 on some routes.
 
 `seq` comes from a per-trip counter (`trips.next_seq`, incremented in the same D1 batch as the insert). It strictly increases and is never reused, even after deletes. Blob ids are UUIDs chosen by the writer. Limits: record ciphertext 256 KB, blob 25 MB.
 
@@ -325,3 +328,111 @@ Timeline canvas (planfully-zbj.4): the sticky day heading and the lane header ro
 ### Condensed time (planfully-6s9)
 
 Overflow-menu toggle "Condense empty time", query key `condense` (0|1, off by default). `timeline/condense.ts` (pure): `findGaps(intervals)` / `eventGaps(events)` collapse stretches between scheduled events longer than 6 h (events of 24 h or more, such as lodging, are ignored as background; never before the first or after the last event; 1 h margin kept each side). `makeScale(origin, px, gaps)` is piecewise linear: each gap is `min(GAP_PX (24), hours * pxPerHour)` tall (never taller than the time it replaces), and `toY`/`toMs` stay strictly increasing and exact inverses. Zoom stretches only the busy segments, so busy blocks keep the nominal density and `minBlockHeight(scale.pxPerHour)` stays correct (`scale.pxPerHourAt(ms)` gives the local value). `fitPx` and `defaultPxPerHour` take an optional `gaps` argument and fit by bisection on `condensedPx(gaps, from, to, px)` (same gap-height rule). `ticks()` skips ticks inside a gap, but a day boundary inside one becomes a day tick at the gap's end edge, labelled with that day; `Timeline` draws a hatched band and a "14 h" label per `scale.gaps` entry.
+
+## 11. Revocable links (planfully-w0p)
+
+Product behaviour is in SPEC.md section 3. Section 10 (agent CLI, planfully-w0p.3) is added separately.
+
+### Crypto (`packages/shared/src/crypto.ts`)
+
+```ts
+deriveLinkKeys(linkSecret: Uint8Array): Promise<{ accessToken: string; wrapKey: Uint8Array }>
+wrapPrivateKey(wrapKey: Uint8Array, privateKey: Uint8Array, tripId: string): Promise<Uint8Array>
+unwrapPrivateKey(wrapKey: Uint8Array, wrapped: Uint8Array, tripId: string): Promise<Uint8Array>   // throws on tamper/wrong key/wrong trip
+derivePublicKey(privateKey: Uint8Array): Uint8Array                                              // X25519 base point multiplication
+```
+
+- `linkSecret` is `generateSecret()` (32 random bytes), encoded with `encodeSecret` in the URL fragment, exactly like the owner secret. `accessToken` = base64url HKDF-SHA256(linkSecret, no salt, info `planfully/access/v1`, 32 bytes), the same function as the owner token. `wrapKey` = HKDF-SHA256(linkSecret, no salt, info `planfully/wrap/v1`, 32 bytes). Test vectors are added to `packages/shared/test/vectors.json`.
+- Wrapped format: `0x01 | nonce(12) | AES-256-GCM ciphertext+tag` (version byte, 12 random bytes, then 32 + 16; 61 bytes in total). Plaintext is the 32-byte private key; the AES key is `wrapKey` used directly. Additional authenticated data = UTF-8 `planfully/wrap/v1` + newline + `<tripId>`, so a wrapped key cannot be replayed under another trip. An unknown version byte throws. On the wire the wrapped key is base64url.
+- `deriveTripKeys(secret)` is unchanged and is the owner path. `derivePublicKey(deriveTripKeys(s).privateKey)` equals `deriveTripKeys(s).publicKey`.
+
+### Access resolution (`packages/shared/src/access.ts`, exported from `index.ts`)
+
+```ts
+type TripRole = 'owner' | 'write' | 'read'
+resolveTripAccess(client: ApiClient, tripId: string, secret: Uint8Array):
+  Promise<{ role: TripRole; privateKey: Uint8Array; publicKey: Uint8Array; accessToken: string; allowAttachments: boolean; meta: TripMeta }>
+```
+
+1. Derive the token with `deriveLinkKeys(secret).accessToken`. For an owner secret this equals `deriveTripKeys(secret).accessToken`, so one derivation serves both; an owner secret and a link secret are told apart only by the server's answer.
+2. `GET /api/trips/:id` with that token. Errors propagate as `ApiError` (401/403/404 mean unauthorized to callers).
+3. `role === 'owner'`: `privateKey` from `deriveTripKeys(secret)`; `allowAttachments` is true. Otherwise unwrap `meta.wrappedKey` with `deriveLinkKeys(secret).wrapKey`; a missing `wrappedKey` for a non-owner role, or an unwrap failure, throws an error the store maps to `undecryptable`.
+4. `publicKey = derivePublicKey(privateKey)`. If its base64url differs from `meta.publicKey`, throw (the store maps it to `undecryptable`).
+
+`createApiClient` gains `listLinks`, `createLink`, `revokeLink` (below); other requests are unchanged.
+
+### Types
+
+```ts
+type LinkRole = 'read' | 'write'
+type TripLink = {
+  linkId: string; role: LinkRole; label: string; allowAttachments: boolean;
+  createdAt: string; expiresAt: string | null; revokedAt: string | null;   // ISO 8601 UTC
+}
+type TripMeta = { /* section 2 fields; `address` and `allowedSenders` are optional (absent for role 'read') */ role: TripRole; wrappedKey?: string /* base64url; non-owner only */; allowAttachments?: boolean /* non-owner only */ }
+```
+
+`TripLinkSchema` and `CreateLinkRequestSchema` go in `schema.ts`. `label` is 1-80 chars. `role` is added to `TripMeta`; `wrappedKey` and `allowAttachments` are present only when `role !== 'owner'`. `PATCH` and `POST /api/trips` responses also carry `role`. For `role === 'read'`, `GET /api/trips/:id` omits exactly `address` and `allowedSenders` (the trip email address and the allowed-senders list); `domain`, `roster`, `publicKey` and the rest stay. Consumers must treat both as possibly undefined.
+
+### D1 (`packages/worker/migrations/<next>_trip_links.sql`)
+
+```sql
+CREATE TABLE trip_links (
+  link_id TEXT PRIMARY KEY,                      -- UUID
+  trip_id TEXT NOT NULL REFERENCES trips(id),
+  role TEXT NOT NULL CHECK (role IN ('read','write')),
+  label TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,               -- hex SHA-256 of the access token
+  wrapped_key TEXT NOT NULL,                     -- base64url
+  allow_attachments INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  expires_at TEXT,
+  revoked_at TEXT
+);
+CREATE INDEX trip_links_trip ON trip_links(trip_id);
+```
+
+At most 50 non-revoked, non-expired links per trip (409 beyond that). Worker: `db/links.ts` (`createLink`, `listLinks`, `getLinkByTokenHash`, `revokeLink`).
+
+### Auth (`api/auth.ts`)
+
+The middleware sets `c.var.role` and `c.var.link` (null for owner). Hash the bearer token; if it equals `trips.access_token_hash` (constant-time compare) the role is `owner`; otherwise look up `trip_links` by `token_hash` AND `trip_id`, and accept only if `revoked_at IS NULL` and (`expires_at IS NULL` or `expires_at > now`). Every failure (no header, wrong token, token of another trip, revoked, expired) returns the same 401 `{ "error": "unauthorized" }`, with no difference an outside caller could use as an oracle (always do the link lookup). A valid token whose role is too low gets 403 `{ "error": "forbidden" }`; so does a blob request on a link with `allow_attachments = 0`. Expiry and revocation are checked on every request, so a revoked link stops at once. Revoked and expired rows are kept for the list; their wrapped keys are never served.
+
+### Routes and required role
+
+| Route                                 | owner | write | read  | Notes                                                               |
+| ------------------------------------- | ----- | ----- | ----- | ------------------------------------------------------------------- |
+| `GET /api/health`                     | -     | -     | -     | no auth                                                             |
+| `POST /api/trips`                     | -     | -     | -     | admin secret; unchanged                                             |
+| `GET /api/trips/:id`                  | yes   | yes   | yes   | adds `role`; `wrappedKey` and `allowAttachments` for write and read; read omits `address` and `allowedSenders` |
+| `PATCH /api/trips/:id`                | yes   | yes   | no    | name, roster, allowed senders                                       |
+| `GET /api/trips/:id/records`          | yes   | yes   | yes   |                                                                     |
+| `POST /api/trips/:id/records`         | yes   | yes   | no    | edits and manual events                                             |
+| `DELETE /api/trips/:id/records/:seq`  | yes   | yes   | no    | compaction and deletes                                              |
+| `GET /api/trips/:id/blobs/:blobId`    | yes   | yes\* | yes\* | \* only if the link has `allowAttachments`, else 403                |
+| `PUT /api/trips/:id/blobs/:blobId`    | yes   | yes\* | no    | \* same flag, also for write links                                                        |
+| `GET /api/trips/:id/geocode`          | yes   | yes   | no    | spends Google quota; only used when adding events                   |
+| `GET /api/trips/:id/links`            | yes   | no    | no    |                                                                     |
+| `POST /api/trips/:id/links`           | yes   | no    | no    |                                                                     |
+| `DELETE /api/trips/:id/links/:linkId` | yes   | no    | no    |                                                                     |
+
+Email ingest does not use these routes and is unaffected.
+
+### Link routes
+
+- `POST /api/trips/:id/links` request `{ role: 'read'|'write', label: string, expiresAt?: string /* ISO, in the future */, allowAttachments: boolean, tokenHash: string /* hex SHA-256, 64 chars */, wrappedKey: string /* base64url, 61 bytes decoded, version byte 1 */ }` returns 201 `TripLink`. 409 if `tokenHash` already exists or the 50-link cap is reached. The server checks shapes only; it cannot tell whether `wrappedKey` is correct.
+- `GET /api/trips/:id/links` returns `{ links: TripLink[] }` (newest first, including revoked and expired, never `tokenHash` or `wrappedKey`).
+- `DELETE /api/trips/:id/links/:linkId` sets `revoked_at` to now if it is null and returns 204 (idempotent). 404 if the link does not belong to this trip.
+- Client (`packages/shared/src/api.ts`): `listLinks(auth)`, `createLink(auth, body)`, `revokeLink(auth, linkId)`. Helper `packages/web/src/trip/links.ts`: `buildLink(tripId, { role, label, expiresAt, allowAttachments }, privateKey): Promise<{ request: CreateLinkRequest; url: string }>` generates the secret, derives the keys, wraps, and builds `https://<origin>/t/<tripId>#<secret>`. The secret is shown once and not stored.
+
+### Web
+
+- Store (`trip/store.ts`): `useTrip()` additionally returns `role: TripRole | null` and `allowAttachments: boolean`; `keys` is as before, obtained via `resolveTripAccess`. The raw secret is still dropped after derivation, except as the offline cache needs it (below).
+- Read role: `useTripActions()` methods throw (they do not silently no-op); no `createTripQueue` is created, nothing queued is sent, and compaction never runs. The UI hides Add, Edit, Delete, Upload and settings edit controls, and the trip address and allowed-senders UI (the data is not sent). With `allowAttachments === false`, attachment links are hidden and `prefetchAttachments` is skipped. The Links section renders for `role === 'owner'` only.
+- Write role: as owner, without the Links section.
+- Links section in `/t/:tripId/settings`: list (label, role, expiry, attachments, status active/expired/revoked); "Create link" form (label, role, expiry 7 days / 30 days / never, attachments toggle); on success a one-time URL with Copy; Revoke with a confirmation. The copy says: revoking stops future access through Planfully, but anyone who already opened the link may have kept the data.
+- Offline cache (`offline/db.ts`): the `trips` row gains `role: TripRole`, `wrappedKey?: string` and `allowAttachments?: boolean` (a DB version bump whose upgrade sets `role: 'owner'` on existing rows). `secret` is the link secret for link trips, stored in plain form like the owner secret. A cached trip is trusted only if its cached `secret` equals the fragment; the store then unwraps the cached `wrappedKey` locally, so a link trip opens offline. The first successful sync refreshes `role`, `wrappedKey` and `allowAttachments` from `GET /api/trips/:id`. A 401/403/404 on sync for a link trip is handled like today's owner case: set `revokedAt` on the row, keep the cache, and the landing page shows "Link no longer works" with Forget. Forget also removes the wrapped key.
+
+### CLI (planfully-w0p.3; to merge into section 10)
+
+The agent CLI takes a trip URL, so a link URL works unchanged: it calls `resolveTripAccess` and uses the returned `role`. For read links the trip summary omits the trip address (and allowed senders). Write commands (add, edit, delete, upload) fail up front with a clear message when `role === 'read'`, and attachment commands fail when `allowAttachments === false`. Agents should be given read-only links. The CLI never creates or revokes links.
