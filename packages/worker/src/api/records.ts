@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { MAX_PAGE, appendRecord, deleteRecord, listRecords } from '../db/records';
-import type { TripEnv } from './auth';
+import { allowRoles, type TripEnv } from './auth';
 
 /** Ciphertext limit, decoded bytes (CONTRACTS.md section 5). */
 export const MAX_CIPHERTEXT_BYTES = 256 * 1024;
@@ -19,7 +19,7 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 
 export const recordsRouter = new Hono<TripEnv>();
 
-recordsRouter.get('/', async (c) => {
+recordsRouter.get('/', allowRoles('owner', 'write', 'read'), async (c) => {
   const raw = c.req.query('since') ?? '0';
   if (!/^\d{1,15}$/.test(raw)) throw new HTTPException(400, { message: 'invalid since' });
   const since = Number(raw);
@@ -35,7 +35,7 @@ recordsRouter.get('/', async (c) => {
   return c.json({ records, latestSeq, more });
 });
 
-recordsRouter.post('/', async (c) => {
+recordsRouter.post('/', allowRoles('owner', 'write'), async (c) => {
   const declared = Number(c.req.header('content-length') ?? 0);
   if (declared > MAX_BODY_CHARS) throw new HTTPException(413, { message: 'record too large' });
   const text = await c.req.text();
@@ -62,7 +62,7 @@ recordsRouter.post('/', async (c) => {
 
 // Deleting a seq that does not exist (or was already deleted) is 204: DELETE is idempotent, and a
 // compaction retry after a partial failure must not error.
-recordsRouter.delete('/:seq', async (c) => {
+recordsRouter.delete('/:seq', allowRoles('owner', 'write'), async (c) => {
   const raw = c.req.param('seq');
   if (!/^\d{1,15}$/.test(raw)) throw new HTTPException(400, { message: 'invalid seq' });
   await deleteRecord(c.env, c.get('trip').id, Number(raw));
