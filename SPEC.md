@@ -80,7 +80,7 @@ The trip URL above is the **owner link**. It is the only link that can manage ot
 - From `linkSecret`, via HKDF: an **access token** (same derivation as the owner's, info `planfully/access/v1`) and a **wrapping key** (info `planfully/wrap/v1`).
 - The owner's browser wraps the trip private key with the wrapping key (AES-256-GCM) and uploads the link's role, label, expiry, attachment flag, token hash and the wrapped key. The server stores only the hash and the wrapped key. It still cannot decrypt anything, and the wrapping key cannot be derived from the token the server sees.
 - Opening any trip URL: derive the token, call `GET /api/trips/:id`. The response says which role the token has. An owner derives the private key from the fragment as before. Any other link receives its wrapped key and unwraps it with the wrapping key derived from the fragment. The public key (needed to write) is derived from the private key.
-- Roles: **owner** (everything, including link management), **write** (everything except link management), **read** (GET routes only; web and agent never write). A link can also be created with attachments off, which blocks attachment downloads (and uploads) for that link. The full per-route table is in `CONTRACTS.md` section 11.
+- Roles: **owner** (everything, including link management), **write** (everything except link management), **read** (GET routes only; the trip email address and allowed-senders list are withheld; web and agent never write). A link can also be created with attachments off, which blocks attachment downloads (and uploads) for that link, whatever its role. The full per-route table is in `CONTRACTS.md` section 11.
 - Expiry: 7 days, 30 days or never. **Revoking** (owner only) or expiry makes the server reject the link's token with the same 401 as a wrong token and stop serving its wrapped key.
 - Offline: a link trip is cached like an owner trip (link secret plus wrapped key). A 401 on sync marks the cached trip as "link no longer works".
 
@@ -140,7 +140,7 @@ React + TypeScript + Vite, one responsive app for desktop and phone.
 - Filter bar on both views: name search, type, start/end range, participant. Filter state lives in the URL query so it survives reloads.
 - Event sheet on click: all fields, attachment links (decrypted in the browser on open), edit, delete.
 - Add event, upload file, trip settings (roster, allowed senders, trip address, and for the owner a Links section).
-- Read-only links: every write affordance (add, edit, delete, upload, settings edits) is hidden, and the app never compacts or sends queued writes.
+- Read-only links: every write affordance (add, edit, delete, upload, settings edits, and the trip address and allowed senders) is hidden, and the app never compacts or sends queued writes.
 - Links section (owner only): create a link with label, role, expiry (7 days, 30 days, never) and an attachments toggle; the URL is shown once, with a copy button; each link can be revoked after a confirmation. The section and the create dialog repeat the limitation above.
 - Export: PDF and `.ics` of the currently filtered events, both generated in the browser.
 

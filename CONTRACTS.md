@@ -369,10 +369,10 @@ type TripLink = {
   linkId: string; role: LinkRole; label: string; allowAttachments: boolean;
   createdAt: string; expiresAt: string | null; revokedAt: string | null;   // ISO 8601 UTC
 }
-type TripMeta = { /* section 2 fields */ role: TripRole; wrappedKey?: string /* base64url; non-owner only */; allowAttachments?: boolean /* non-owner only */ }
+type TripMeta = { /* section 2 fields; `address` and `allowedSenders` are optional (absent for role 'read') */ role: TripRole; wrappedKey?: string /* base64url; non-owner only */; allowAttachments?: boolean /* non-owner only */ }
 ```
 
-`TripLinkSchema` and `CreateLinkRequestSchema` go in `schema.ts`. `label` is 1-80 chars. `role` is added to `TripMeta`; `wrappedKey` and `allowAttachments` are present only when `role !== 'owner'`. `PATCH` and `POST /api/trips` responses also carry `role`.
+`TripLinkSchema` and `CreateLinkRequestSchema` go in `schema.ts`. `label` is 1-80 chars. `role` is added to `TripMeta`; `wrappedKey` and `allowAttachments` are present only when `role !== 'owner'`. `PATCH` and `POST /api/trips` responses also carry `role`. For `role === 'read'`, `GET /api/trips/:id` omits exactly `address` and `allowedSenders` (the trip email address and the allowed-senders list); `domain`, `roster`, `publicKey` and the rest stay. Consumers must treat both as possibly undefined.
 
 ### D1 (`packages/worker/migrations/<next>_trip_links.sql`)
 
@@ -404,13 +404,13 @@ The middleware sets `c.var.role` and `c.var.link` (null for owner). Hash the bea
 | ------------------------------------- | ----- | ----- | ----- | ------------------------------------------------------------------- |
 | `GET /api/health`                     | -     | -     | -     | no auth                                                             |
 | `POST /api/trips`                     | -     | -     | -     | admin secret; unchanged                                             |
-| `GET /api/trips/:id`                  | yes   | yes   | yes   | adds `role`; `wrappedKey` and `allowAttachments` for write and read |
+| `GET /api/trips/:id`                  | yes   | yes   | yes   | adds `role`; `wrappedKey` and `allowAttachments` for write and read; read omits `address` and `allowedSenders` |
 | `PATCH /api/trips/:id`                | yes   | yes   | no    | name, roster, allowed senders                                       |
 | `GET /api/trips/:id/records`          | yes   | yes   | yes   |                                                                     |
 | `POST /api/trips/:id/records`         | yes   | yes   | no    | edits and manual events                                             |
 | `DELETE /api/trips/:id/records/:seq`  | yes   | yes   | no    | compaction and deletes                                              |
 | `GET /api/trips/:id/blobs/:blobId`    | yes   | yes\* | yes\* | \* only if the link has `allowAttachments`, else 403                |
-| `PUT /api/trips/:id/blobs/:blobId`    | yes   | yes\* | no    | \* same flag                                                        |
+| `PUT /api/trips/:id/blobs/:blobId`    | yes   | yes\* | no    | \* same flag, also for write links                                                        |
 | `GET /api/trips/:id/geocode`          | yes   | yes   | no    | spends Google quota; only used when adding events                   |
 | `GET /api/trips/:id/links`            | yes   | no    | no    |                                                                     |
 | `POST /api/trips/:id/links`           | yes   | no    | no    |                                                                     |
@@ -428,11 +428,11 @@ Email ingest does not use these routes and is unaffected.
 ### Web
 
 - Store (`trip/store.ts`): `useTrip()` additionally returns `role: TripRole | null` and `allowAttachments: boolean`; `keys` is as before, obtained via `resolveTripAccess`. The raw secret is still dropped after derivation, except as the offline cache needs it (below).
-- Read role: `useTripActions()` methods throw (they do not silently no-op); no `createTripQueue` is created, nothing queued is sent, and compaction never runs. The UI hides Add, Edit, Delete, Upload and settings edit controls. With `allowAttachments === false`, attachment links are hidden and `prefetchAttachments` is skipped. The Links section renders for `role === 'owner'` only.
+- Read role: `useTripActions()` methods throw (they do not silently no-op); no `createTripQueue` is created, nothing queued is sent, and compaction never runs. The UI hides Add, Edit, Delete, Upload and settings edit controls, and the trip address and allowed-senders UI (the data is not sent). With `allowAttachments === false`, attachment links are hidden and `prefetchAttachments` is skipped. The Links section renders for `role === 'owner'` only.
 - Write role: as owner, without the Links section.
 - Links section in `/t/:tripId/settings`: list (label, role, expiry, attachments, status active/expired/revoked); "Create link" form (label, role, expiry 7 days / 30 days / never, attachments toggle); on success a one-time URL with Copy; Revoke with a confirmation. The copy says: revoking stops future access through Planfully, but anyone who already opened the link may have kept the data.
 - Offline cache (`offline/db.ts`): the `trips` row gains `role: TripRole`, `wrappedKey?: string` and `allowAttachments?: boolean` (a DB version bump whose upgrade sets `role: 'owner'` on existing rows). `secret` is the link secret for link trips, stored in plain form like the owner secret. A cached trip is trusted only if its cached `secret` equals the fragment; the store then unwraps the cached `wrappedKey` locally, so a link trip opens offline. The first successful sync refreshes `role`, `wrappedKey` and `allowAttachments` from `GET /api/trips/:id`. A 401/403/404 on sync for a link trip is handled like today's owner case: set `revokedAt` on the row, keep the cache, and the landing page shows "Link no longer works" with Forget. Forget also removes the wrapped key.
 
 ### CLI (planfully-w0p.3; to merge into section 10)
 
-The agent CLI takes a trip URL, so a link URL works unchanged: it calls `resolveTripAccess` and uses the returned `role`. Write commands (add, edit, delete, upload) fail up front with a clear message when `role === 'read'`, and attachment commands fail when `allowAttachments === false`. Agents should be given read-only links. The CLI never creates or revokes links.
+The agent CLI takes a trip URL, so a link URL works unchanged: it calls `resolveTripAccess` and uses the returned `role`. For read links the trip summary omits the trip address (and allowed senders). Write commands (add, edit, delete, upload) fail up front with a clear message when `role === 'read'`, and attachment commands fail when `allowAttachments === false`. Agents should be given read-only links. The CLI never creates or revokes links.
