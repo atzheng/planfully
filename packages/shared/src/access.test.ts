@@ -5,6 +5,7 @@ import {
   deriveLinkKeys,
   derivePublicKey,
   deriveTripKeys,
+  fromBase64Url,
   generateSecret,
   toBase64Url,
   wrapPrivateKey,
@@ -134,14 +135,10 @@ describe('resolveTripAccess', () => {
   });
 
   test('tampered wrappedKey fails to unwrap', async () => {
-    const bytes = Uint8Array.from(Buffer.from(wrapped, 'base64url'));
+    const bytes = fromBase64Url(wrapped);
     bytes[30] = (bytes[30] ?? 0) ^ 1;
     const code = await codeOf(
-      resolveTripAccess(
-        clientFor(linkMeta({ wrappedKey: Buffer.from(bytes).toString('base64url') })),
-        TRIP,
-        linkSecret,
-      ),
+      resolveTripAccess(clientFor(linkMeta({ wrappedKey: toBase64Url(bytes) })), TRIP, linkSecret),
     );
     expect(code).toBe('unwrap-failed');
   });

@@ -7,6 +7,7 @@ import {
   deriveLinkKeys,
   deriveTripKeys,
   encodeSecret,
+  fromBase64Url,
   generateSecret,
   sealJson,
   toBase64,
@@ -166,11 +167,11 @@ describe('link URLs', () => {
   });
 
   test('a tampered wrapped key is undecryptable, not a crash', async () => {
-    const bytes = Uint8Array.from(Buffer.from(wrapped, 'base64url'));
+    const bytes = fromBase64Url(wrapped);
     bytes[20] = (bytes[20] ?? 0) ^ 1;
     const f = await fakeApi({
       ...linkMeta('write'),
-      wrappedKey: Buffer.from(bytes).toString('base64url'),
+      wrappedKey: toBase64Url(bytes),
     });
     const s = await run(f.api, linkFrag);
     s.stop();
