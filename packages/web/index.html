@@ -25,7 +25,17 @@
     <title>Planfully</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Agent note: plain text inside #root so HTML-to-markdown fetch tools keep it (they drop
+         <noscript> and scripts). React replaces #root on mount; the style hides it until then.
+         The token below is filled in by agentNote.mjs at vite time. -->
+    <div id="root">
+      <div
+        id="agent-note"
+        style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)"
+      >
+        %AGENT_NOTE%
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
