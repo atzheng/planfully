@@ -17,7 +17,7 @@ import {
   withoutEmptyLanes,
 } from './layout';
 import type { Layout, LaneMode } from './layout';
-import { badgePlacement, participantBadges } from './badges';
+import { badgePlacement, participantBadges, titleWidthUnits } from './badges';
 import { laneModeCodec } from './lanes';
 import { useRegisterFit, useTimelineControls } from './controls';
 import { roundRangeToHours, timelineRange, validZone } from './model';
@@ -160,7 +160,7 @@ const Blocks = memo(function Blocks({
               tier,
               widthPx: geo.x1 - geo.x0,
               heightPx: b.height,
-              titleChars: e.name.length,
+              titleChars: titleWidthUnits(e.name),
               count: people.length,
               laneMode,
               textRows: (time && secondary ? 1 : 0) + (showPlace ? 1 : 0),
