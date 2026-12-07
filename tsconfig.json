@@ -3,6 +3,7 @@
   "references": [
     { "path": "./packages/shared" },
     { "path": "./packages/worker" },
+    { "path": "./packages/agent" },
     { "path": "./packages/web" }
   ]
 }
