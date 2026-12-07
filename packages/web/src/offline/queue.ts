@@ -335,7 +335,12 @@ export function createTripQueue(
     });
   }
 
+  // The queue is per trip, not per role: items queued under the owner URL stay queued, untouched,
+  // when the trip is opened through a read link (which could not send them anyway).
+  const readOnly = () => ws().role === 'read';
+
   function flush(): Promise<void> {
+    if (readOnly()) return Promise.resolve();
     if (flushing) {
       rerun = true;
       return flushing;
@@ -376,6 +381,7 @@ export function createTripQueue(
     enqueueRecord(body) {
       const s = ws();
       const keys = s.keys;
+      if (s.role === 'read') return Promise.reject(new Error('This link is read-only.'));
       if (!keys) return Promise.reject(new Error('trip not ready'));
       // Immediate and synchronous: the edit is visible before anything is awaited.
       const tempSeq = s.addOptimistic(body);
@@ -419,6 +425,7 @@ export function createTripQueue(
     },
 
     enqueueBlob(blobId, sealed, filename) {
+      if (readOnly()) return Promise.reject(new Error('This link is read-only.'));
       if (filename) blobNames.set(blobId, filename);
       const added = addChain.then(() =>
         storage.add({
@@ -440,6 +447,7 @@ export function createTripQueue(
     flush,
 
     async discard() {
+      if (readOnly()) return;
       const list = (await safely(() => storage.list(tripId))) ?? [];
       for (const item of list) {
         await safely(() => storage.remove(item.id));
@@ -490,6 +498,7 @@ export function createTripQueue(
     const keys = await waitForKeys();
     if (!keys || !started || restored) return;
     restored = true;
+    if (readOnly()) return;
     const list = (await safely(() => storage.list(tripId))) ?? [];
     const known = new Set([...entries.keys()]);
     for (const item of list) {

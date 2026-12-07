@@ -29,4 +29,7 @@ export const {
   putBlob,
   getBlob,
   geocode,
+  listLinks,
+  createLink,
+  revokeLink,
 } = client;
