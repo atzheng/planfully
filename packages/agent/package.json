@@ -14,7 +14,9 @@
     "start": "tsx src/cli.ts",
     "test": "vitest run",
     "typecheck": "tsc -b",
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "pack": "node scripts/pack.mjs",
+    "check-served": "node scripts/check-served.mjs"
   },
   "dependencies": {
     "@planfully/shared": "workspace:*",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "@types/luxon": "^3.7.6",
     "@types/node": "^22.20.5",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vitest": "^4.1.12"

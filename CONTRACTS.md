@@ -395,7 +395,7 @@ When records exist but none can be opened, `summary` and `events` add a `warning
 
 Revocable links: see the CLI subsection of section 11 (role-aware commands; not implemented in planfully-w0p.3). Key handling lives in one place, `resolveAccess` in `access.ts`, so a later bead can swap its inside for shared `resolveTripAccess`.
 
-`bin` points at `src/cli.ts` for now; planfully-w0p.4 bundles it into one self-contained file.
+**Distribution (planfully-w0p.4).** `pnpm --filter @planfully/agent run pack` (`scripts/pack.mjs`) bundles `src/cli.ts` with esbuild into one ESM file and packs `planfully-agent-<sha256-12>.tgz` (package.json: `bin`, `engines.node >=20`, no dependencies). It writes the manifest `packages/agent/dist/pack/manifest.json` = `{ file, path: "/agent/<file>", hash, bytes }` and copies the tgz into gitignored `packages/web/public/agent/` (old tgz cleared); vite copies that into `dist/agent/`, so the Worker serves `/agent/<file>`. The web `build` script runs pack first (the hash is known before vite runs, for the page note and `/llms.txt`); the agent package's own build does not need web. `pnpm run deploy` = web build, `check-served` (fails if `web/dist/agent/<manifest.file>` is missing), worker deploy. The Worker answers a `/agent/*` miss with 404 instead of the SPA fallback. The tarball is in the workbox `globIgnores`. `bin` in the workspace package.json still points at `src/cli.ts`.
 ## 11. Revocable links (planfully-w0p)
 
 Product behaviour is in SPEC.md section 3. Section 10 is the agent CLI.
