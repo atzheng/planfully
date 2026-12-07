@@ -1,10 +1,12 @@
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
+import { agentNote } from './agentNote.mjs';
 
 export default defineConfig({
   plugins: [
     react(),
+    agentNote(),
     VitePWA({
       // The user decides when to reload: see src/pwa/UpdatePrompt.tsx.
       registerType: 'prompt',
