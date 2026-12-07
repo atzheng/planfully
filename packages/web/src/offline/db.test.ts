@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { StoredRecord, TripMeta } from '@planfully/shared';
 import { TEMP_SEQ_BASE } from '../trip/tempSeq';
@@ -181,5 +182,57 @@ describe('offline db', () => {
     await db.forgetTrip('a');
     expect(await db.queueList('a')).toHaveLength(0);
     expect(await db.queueList('b')).toHaveLength(1);
+  });
+
+  test('upgrade from v2 sets role owner on existing trip rows and keeps their data', async () => {
+    const name = `upgrade-${n++}`;
+    const old = await openDB(name, 2, {
+      upgrade(d) {
+        d.createObjectStore('trips', { keyPath: 'tripId' });
+        d.createObjectStore('records', { keyPath: ['tripId', 'seq'] });
+        d.createObjectStore('blobs', { keyPath: 'blobId' }).createIndex('tripId', 'tripId');
+        d.createObjectStore('queue', { keyPath: 'id', autoIncrement: true }).createIndex(
+          'tripId',
+          'tripId',
+        );
+      },
+    });
+    await old.put('trips', {
+      tripId: 'a',
+      secret: 'sec-a',
+      meta: { ...meta('a'), role: undefined },
+      lastSeq: 4,
+      openedAt: '2026-01-01T00:00:00.000Z',
+    });
+    old.close();
+    const upgraded = createOfflineDb(name);
+    try {
+      expect(await upgraded.getTrip('a')).toMatchObject({
+        secret: 'sec-a',
+        role: 'owner',
+        lastSeq: 4,
+      });
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  test('saveSnapshot stores role, wrappedKey and allowAttachments from the meta', async () => {
+    await db.saveSnapshot({
+      tripId: 'l',
+      secret: 'sec-l',
+      meta: { ...meta('l'), role: 'read', wrappedKey: 'W', allowAttachments: false },
+      lastSeq: 1,
+      records: [],
+    });
+    expect(await db.getTrip('l')).toMatchObject({
+      role: 'read',
+      wrappedKey: 'W',
+      allowAttachments: false,
+    });
+    await db.saveSnapshot({ tripId: 'a', secret: 's', meta: meta('a'), lastSeq: 1, records: [] });
+    const a = await db.getTrip('a');
+    expect(a?.role).toBe('owner');
+    expect(a?.wrappedKey).toBeUndefined();
   });
 });

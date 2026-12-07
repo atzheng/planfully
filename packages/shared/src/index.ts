@@ -7,6 +7,7 @@ export * from './fold';
 export * from './api';
 export * from './filter';
 export * from './open';
+export * from './access';
 export * from './weather/resolve';
 export * from './weather/openMeteo';
 export * from './weather/units';
