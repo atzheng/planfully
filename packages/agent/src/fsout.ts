@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { MAX_UPLOAD_BYTES } from '@planfully/shared';
 import { CliError, usageError } from './errors';
 
 /** Writes the decrypted attachment: owner-only (0o600); a directory or unwritable path is a usage error. */
@@ -23,6 +24,8 @@ export async function readInFile(path: string): Promise<Uint8Array> {
   try {
     const s = await stat(path);
     if (!s.isFile()) throw usageError(`${path} is not a regular file.`);
+    if (s.size > MAX_UPLOAD_BYTES)
+      throw usageError(`${path} is larger than 25 MB and cannot be attached.`);
     return new Uint8Array(await readFile(path));
   } catch (e) {
     if (e instanceof CliError) throw e;

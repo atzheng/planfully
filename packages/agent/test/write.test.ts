@@ -333,4 +333,75 @@ describe('write commands: access and secrets', () => {
     expect(r.stdout).not.toContain(f.secret);
     expect(r.stdout).toContain('[redacted]');
   });
+
+  test('--fields-json cannot delete, and applies the end-before-start check', async () => {
+    const f = await makeFixture();
+    const del = await runJson(f, [
+      'edit',
+      'e-dinner',
+      '--fields-json',
+      '{"deleted":true}',
+      '--yes',
+    ]);
+    expect(del.code).toBe(2);
+    const bad = await runJson(f, [
+      'edit',
+      'e-dinner',
+      '--fields-json',
+      '{"start":{"local":"2026-06-03T23:00","tz":"Europe/Paris"}}',
+      '--yes',
+    ]);
+    expect(bad.code).toBe(2);
+    expect(bad.stderr).toMatch(/end is before the start/i);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('edit --tz with no time flag is a usage error, not "nothing to change"', async () => {
+    const f = await makeFixture();
+    const r = await runJson(f, ['edit', 'e-dinner', '--tz', 'Asia/Tokyo', '--yes']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/--start or --end/);
+  });
+
+  test('a geocode hit with extra fields is reduced to known location fields', async () => {
+    const f = await makeFixture();
+    const real = f.deps.fetch;
+    if (!real) throw new Error('no fetch');
+    f.deps.fetch = async (url, init) =>
+      url.includes('/geocode')
+        ? {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({ results: [{ name: 'Spot', lat: 1, lng: 2, evil: 'x' }] }),
+            arrayBuffer: async () => new ArrayBuffer(0),
+          }
+        : real(url, init);
+    const r = await runJson(f, ['add', '--name', 'S', '--location', 'spot', '--yes']);
+    expect(r.code).toBe(0);
+    const e = (await state(f)).find((x) => x.id === r.json.id);
+    expect(e?.location).toEqual({ name: 'Spot', lat: 1, lng: 2 });
+  });
+
+  test('an invalid plan (geocode lat out of range) fails before preview or write', async () => {
+    const f = await makeFixture();
+    const real = f.deps.fetch;
+    if (!real) throw new Error('no fetch');
+    f.deps.fetch = async (url, init) =>
+      url.includes('/geocode')
+        ? {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({ results: [{ name: 'Bad', lat: 999, lng: 2 }] }),
+            arrayBuffer: async () => new ArrayBuffer(0),
+          }
+        : real(url, init);
+    for (const extra of [[], ['--yes']]) {
+      const r = await runJson(f, ['add', '--name', 'S', '--location', 'bad', ...extra]);
+      expect(r.code).not.toBe(0);
+      expect(r.stdout).toBe('');
+    }
+    expect(f.writes()).toEqual([]);
+  });
 });

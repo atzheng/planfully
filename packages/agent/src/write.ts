@@ -218,8 +218,11 @@ async function resolveLocation(
     const { results } = await trip.client.geocode(trip.auth, q);
     const hit = results[0];
     if (hit) {
-      const loc: Location = { ...hit };
-      if (!loc.name) loc.name = q;
+      const loc: Location = { name: hit.name || q };
+      if (hit.address !== undefined) loc.address = hit.address;
+      if (hit.lat !== undefined) loc.lat = hit.lat;
+      if (hit.lng !== undefined) loc.lng = hit.lng;
+      if (hit.placeId !== undefined) loc.placeId = hit.placeId;
       return loc;
     }
     warnings.push(`${flag} "${q}": no coordinates found; saved as text only (no map pin).`);
@@ -451,7 +454,19 @@ async function planEdit(trip: Trip, args: string[], ctx: Ctx) {
       throw usageError('--fields-json cannot be combined with other field flags.');
     }
     fields = rawFields(values['fields-json']);
+    const st = fields.start === undefined ? orig.start : fields.start;
+    const en = fields.end === undefined ? orig.end : fields.end;
+    if (st && en && toInstant(en) < toInstant(st)) throw usageError('The end is before the start.');
   } else {
+    if (
+      (values.tz !== undefined ||
+        values['start-tz'] !== undefined ||
+        values['end-tz'] !== undefined) &&
+      values.start === undefined &&
+      values.end === undefined
+    ) {
+      throw usageError('--tz, --start-tz and --end-tz only apply together with --start or --end.');
+    }
     const clear = parseClear(values.clear);
     fields = await fieldsFromFlags(trip, values, clear, orig, warnings);
   }
@@ -482,7 +497,6 @@ const RAW_KEYS = [
   'status',
   'notes',
   'needsReview',
-  'deleted',
 ];
 
 function rawFields(json: string): PatchFields {
@@ -692,6 +706,7 @@ async function runPlan(
       note: 'Nothing to change: the event is already in that state. Nothing was written.',
     };
   }
+  RecordBodySchema.parse(plan.body); // safety net: an invalid plan fails before anything is shown or sent
   const folded = fold(applyHypothetical(trip, plan.body, ctx)).find((e) => e.id === plan.id);
   const before = compact(plan.before, roster);
   const after = compact(folded, roster);
