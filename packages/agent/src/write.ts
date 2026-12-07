@@ -31,7 +31,7 @@ import {
 } from '@planfully/shared';
 import { compactEvent, dropEmpty, namesFor, type Json } from './compact';
 import { mainZone, parse, type Ctx } from './commands';
-import { CliError, usageError } from './errors';
+import { CliError, assertAttachmentsAllowed, usageError } from './errors';
 import type { Trip } from './load';
 import { mapError } from './load';
 import { validZone } from './when';
@@ -610,6 +610,7 @@ async function planAttach(trip: Trip, args: string[], ctx: Ctx) {
     'attach <id> <file> [--yes]',
   );
   const [rawId = '', path = ''] = positionals;
+  assertAttachmentsAllowed(trip);
   const orig = liveEvent(trip, rawId, 'given an attachment');
   const bytes = await ctx.readFile(path);
   if (bytes.length > MAX_UPLOAD_BYTES) {

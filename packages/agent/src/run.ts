@@ -89,7 +89,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
       writeFile: deps.writeFile,
       readFile: deps.readFile,
     };
-    const trip = await loadTrip(await resolveAccess(urlArg), ctx.fetch);
+    const trip = await loadTrip(await resolveAccess(urlArg, ctx.fetch), ctx.fetch);
 
     let out;
     switch (command) {

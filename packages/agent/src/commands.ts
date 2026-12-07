@@ -19,7 +19,7 @@ import {
 } from '@planfully/shared';
 import { compactEvent, dropEmpty, fullEvent, namesFor, type Json } from './compact';
 import { dayItinerary } from './day';
-import { CliError, usageError } from './errors';
+import { CliError, assertAttachmentsAllowed, usageError } from './errors';
 import { findGaps } from './gaps';
 import type { Trip } from './load';
 import { nextUp } from './next';
@@ -110,6 +110,8 @@ export function summary(trip: Trip): Json {
   return (
     dropEmpty({
       name: trip.meta.name,
+      role: trip.role,
+      // Absent for read links: the server does not send them.
       email: trip.meta.address,
       dates:
         first?.start && lastTime ? { from: dayKey(first.start), to: dayKey(lastTime) } : undefined,
@@ -402,6 +404,7 @@ export async function attachmentCmd(trip: Trip, args: string[], ctx: Ctx): Promi
       'attachment needs --out <path>. Usage: attachment <eventId> <attachmentId> --out <path>',
     );
   const [eventId = '', attId = ''] = positionals;
+  assertAttachmentsAllowed(trip);
   const e = findEvent(trip, eventId);
   if (!e) throw new CliError('not_found', `No event with id ${eventId}. List ids with: events`);
   const att = e.attachments.find((a) => a.id === attId);

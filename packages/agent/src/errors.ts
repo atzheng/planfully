@@ -12,3 +12,10 @@ export class CliError extends Error {
 }
 
 export const usageError = (message: string) => new CliError('usage', message, 2);
+
+/** Links can be made without attachment access; refuse before any request or file read. */
+export function assertAttachmentsAllowed(trip: { allowAttachments: boolean }): void {
+  if (!trip.allowAttachments) {
+    throw new CliError('unauthorized', 'This link does not allow attachments.');
+  }
+}

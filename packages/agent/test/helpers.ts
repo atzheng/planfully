@@ -1,8 +1,11 @@
 // Fixtures: a trip sealed with the shared crypto and a mock Worker (no real network).
 
 import {
+  deriveLinkKeys,
   deriveTripKeys,
   encodeSecret,
+  toBase64Url,
+  wrapPrivateKey,
   seal,
   sealJson,
   toBase64,
@@ -122,6 +125,8 @@ export type Fixture = {
   privateKey: Uint8Array;
   /** Files `readFile` can serve, by path. */
   files: Map<string, Uint8Array>;
+  /** Derived values that must never be printed or sent anywhere but the Authorization header. */
+  derived: { accessToken: string; wrapKey: string; privateKey: string };
   /** Requests that changed something (POST, PUT, DELETE). */
   writes: () => Fixture['requests'];
 };
@@ -153,11 +158,38 @@ export type FixtureOpts = {
   /** The secret the client presents (defaults to the right one). */
   clientSecret?: Uint8Array;
   tripId?: string;
+  /**
+   * Serve the trip through a revocable link (CONTRACTS.md section 11): the URL carries a link
+   * secret, GET /api/trips/:id answers with role, wrappedKey (built with the real shared crypto)
+   * and allowAttachments, and the mock enforces the role table like the real Worker.
+   */
+  link?: {
+    role: 'read' | 'write';
+    allowAttachments?: boolean;
+    /** The link was revoked or has expired: every request answers 401, like a wrong key. */
+    revoked?: boolean;
+    /** Corrupts the served wrappedKey (flips a byte), as a damaged or wrong-trip key would. */
+    tamper?: boolean;
+  };
 };
 
 export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
   const secretBytes = new Uint8Array(32).map((_, i) => (i * 7 + 3) & 255);
   const keys = await deriveTripKeys(secretBytes);
+  // The secret in the URL: the owner's, or a link's with its own token and wrapped key.
+  const linkSecret = new Uint8Array(32).map((_, i) => (i * 11 + 5) & 255);
+  const link = opts.link;
+  const linkKeys = await deriveLinkKeys(linkSecret);
+  const urlKeys = link
+    ? linkKeys
+    : { accessToken: keys.accessToken, wrapKey: (await deriveLinkKeys(secretBytes)).wrapKey };
+  let wrapped = link
+    ? await wrapPrivateKey(linkKeys.wrapKey, keys.privateKey, opts.tripId ?? TRIP_ID)
+    : undefined;
+  if (wrapped && link?.tamper) {
+    wrapped = wrapped.slice();
+    wrapped[30] = (wrapped[30] ?? 0) ^ 1;
+  }
   const bodies =
     opts.bodies ??
     (opts.events ?? fixtureEvents).map((event) => ({ body: { kind: 'put', event } as RecordBody }));
@@ -171,16 +203,25 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     });
   }
   const blob = await seal(keys.publicKey, PDF_BYTES);
-  const meta = {
+  const base = {
     id: TRIP_ID,
     name: 'Paris 2026',
-    address: 'paris-abc123@example.com',
     domain: 'example.com',
-    publicKey: 'pk',
+    publicKey: toBase64Url(keys.publicKey),
     roster,
-    allowedSenders: [],
     createdAt: '2026-05-01T00:00:00.000Z',
   };
+  const full = { ...base, address: 'paris-abc123@example.com', allowedSenders: [] };
+  // Like the real Worker: no `role` field for the owner here (older servers) is not modelled;
+  // links get role, wrappedKey and allowAttachments, and read links lose address and senders.
+  const meta = !link
+    ? full
+    : {
+        ...(link.role === 'read' ? base : full),
+        role: link.role,
+        wrappedKey: toBase64Url(wrapped as Uint8Array),
+        allowAttachments: link.allowAttachments ?? true,
+      };
   const requests: Fixture['requests'] = [];
   const blobs = new Map<string, Uint8Array>();
   const files = new Map<string, Uint8Array>();
@@ -202,10 +243,21 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     const u = new URL(url);
     const m = /^\/api\/trips\/([^/]+)(\/.*)?$/.exec(u.pathname);
     if (!m || m[1] !== TRIP_ID) return res(404, { error: 'not found' });
-    if (init.headers['Authorization'] !== `Bearer ${keys.accessToken}`) {
+    if (
+      init.headers['Authorization'] !== `Bearer ${urlKeys.accessToken}` ||
+      (!!link && !!link.revoked)
+    ) {
       return res(401, { error: 'unauthorized' });
     }
     const rest = m[2] ?? '';
+    if (link) {
+      const isBlob = rest.startsWith('/blobs/');
+      const readOnly = init.method === 'GET' && rest !== '/geocode' && !rest.startsWith('/geocode');
+      if (link.role === 'read' && !readOnly) return res(403, { error: 'forbidden' });
+      if (isBlob && link.allowAttachments === false) return res(403, { error: 'forbidden' });
+      if (link.role === 'read' && rest.startsWith('/geocode'))
+        return res(403, { error: 'forbidden' });
+    }
     if (rest === '') return res(200, meta);
     if (rest === '/records' && init.method === 'GET') {
       const since = Number(u.searchParams.get('since') ?? 0);
@@ -253,7 +305,7 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     return res(404, { error: 'not found' });
   };
 
-  const secret = encodeSecret(opts.clientSecret ?? secretBytes);
+  const secret = encodeSecret(opts.clientSecret ?? (link ? linkSecret : secretBytes));
   const out: string[] = [];
   const err: string[] = [];
   const written: Fixture['written'] = [];
@@ -268,6 +320,11 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     blobs,
     files,
     privateKey: keys.privateKey,
+    derived: {
+      accessToken: urlKeys.accessToken,
+      wrapKey: toBase64Url(urlKeys.wrapKey),
+      privateKey: toBase64Url(keys.privateKey),
+    },
     writes: () => requests.filter((r) => ['POST', 'PUT', 'DELETE'].includes(r.method)),
     deps: {
       env: {},
