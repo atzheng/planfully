@@ -81,8 +81,12 @@ export type OfflineDb = {
   /** Most recently opened first. */
   listTrips(): Promise<CachedTrip[]>;
   loadRecords(tripId: string): Promise<StoredRecord[]>;
-  /** One transaction: records, then the trip row. Skipped without a secret for an unknown trip. */
-  saveSnapshot(s: Snapshot): Promise<void>;
+  /**
+   * One transaction: records, then the trip row. Skipped without a secret for an unknown trip,
+   * and skipped when it would replace a cached owner row with a different, non-owner secret (an
+   * owner opening always wins; the owner URL must keep working offline). Resolves 'skipped' then.
+   */
+  saveSnapshot(s: Snapshot): Promise<'saved' | 'skipped'>;
   removeRecords(tripId: string, seqs: number[]): Promise<void>;
   touch(tripId: string, openedAt?: string): Promise<void>;
   /** Non-destructive: flag the cached trip as refused by the server. */
@@ -201,7 +205,17 @@ export function createOfflineDb(
       const secret = s.secret ?? existing?.secret;
       if (secret === undefined) {
         await tx.done;
-        return;
+        return 'skipped';
+      }
+      const newRole = s.meta.role ?? 'owner';
+      if (
+        existing &&
+        (existing.role ?? 'owner') === 'owner' &&
+        existing.secret !== secret &&
+        newRole !== 'owner'
+      ) {
+        await tx.done;
+        return 'skipped';
       }
       const rec = tx.objectStore('records');
       if (s.replace || (existing && existing.secret !== secret)) await rec.delete(range(s.tripId));
@@ -228,6 +242,7 @@ export function createOfflineDb(
         fullLoadAt: s.replace ? new Date().toISOString() : existing?.fullLoadAt,
       });
       await tx.done;
+      return 'saved';
     },
     async removeRecords(tripId, seqs) {
       const tx = (await db()).transaction('records', 'readwrite');

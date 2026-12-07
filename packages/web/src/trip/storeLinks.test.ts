@@ -19,6 +19,7 @@ import {
 } from '@planfully/shared';
 import { ApiError } from '../lib/api';
 import { createOfflineDb, type OfflineDb } from '../offline/db';
+import { createTripQueue, dbQueueStorage, type QueueApi } from '../offline/queue';
 import { createTripStore, MESSAGES, type TripApi } from './store';
 
 const TRIP = 't1';
@@ -334,5 +335,89 @@ describe('offline cache', () => {
     await vi.waitFor(() => expect(s.getState().allowAttachments).toBe(false));
     await vi.waitFor(async () => expect((await db.getTrip(TRIP))?.allowAttachments).toBe(false));
     s.stop();
+  });
+});
+
+describe('owner row protection', () => {
+  test('a link opened online does not replace the cached owner row; the owner URL still opens offline', async () => {
+    const f1 = await fakeApi(ownerMeta);
+    const s1 = await run(f1.api, ownerFrag, db);
+    await vi.waitFor(async () => expect((await db.loadRecords(TRIP)).length).toBe(1));
+    s1.stop();
+    const before = await db.getTrip(TRIP);
+
+    const f2 = await fakeApi(linkMeta('read', false), [put('e1', 'Dinner'), put('e2', 'Lunch')]);
+    const s2 = await run(f2.api, linkFrag, db);
+    await s2.getState().sync();
+    await new Promise((r) => setTimeout(r, 60));
+    s2.stop();
+    expect(s2.getState().role).toBe('read');
+    expect(s2.getState().events).toHaveLength(2);
+
+    const after = await db.getTrip(TRIP);
+    expect(after).toEqual(before);
+    expect(after).toMatchObject({ secret: ownerFrag, role: 'owner' });
+    expect((await db.loadRecords(TRIP)).map((r) => r.seq)).toEqual([1]);
+
+    const down = await fakeApi(new TypeError('offline'));
+    const s3 = await run(down.api, ownerFrag, db);
+    s3.stop();
+    expect(s3.getState().status).toBe('ready');
+    expect(s3.getState().role).toBe('owner');
+    expect(s3.getState().events.map((e) => e.name)).toEqual(['Dinner']);
+  });
+
+  test('an owner opening replaces a cached link row', async () => {
+    const f1 = await fakeApi(linkMeta('read'));
+    const s1 = await run(f1.api, linkFrag, db);
+    await vi.waitFor(async () => expect((await db.getTrip(TRIP))?.role).toBe('read'));
+    s1.stop();
+    const f2 = await fakeApi(ownerMeta);
+    const s2 = await run(f2.api, ownerFrag, db);
+    await vi.waitFor(async () => expect((await db.getTrip(TRIP))?.role).toBe('owner'));
+    s2.stop();
+    expect((await db.getTrip(TRIP))?.secret).toBe(ownerFrag);
+  });
+});
+
+describe('offline queue with a read link', () => {
+  test('items queued under the owner URL are neither shown, sent nor discarded', async () => {
+    // Owner session, offline: one edit is queued.
+    const down = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const ownerApi = await fakeApi(ownerMeta);
+    const so = await run(ownerApi.api, ownerFrag);
+    const qo = createTripQueue(so, {
+      api: { postRecord: down, putBlob: down } as unknown as QueueApi,
+      storage: dbQueueStorage(db),
+      backoffMs: [10],
+    });
+    qo.start();
+    await qo.enqueueRecord(put('e9', 'Queued'));
+    expect(await db.queueList(TRIP)).toHaveLength(1);
+    qo.stop();
+    so.stop();
+
+    // Read link session on the same device.
+    const f = await fakeApi(linkMeta('read'));
+    const sr = await run(f.api, linkFrag);
+    const postRecord = vi.fn(async () => ({ seq: 1 }));
+    const qr = createTripQueue(sr, {
+      api: { postRecord, putBlob: vi.fn() } as unknown as QueueApi,
+      storage: dbQueueStorage(db),
+      backoffMs: [10],
+    });
+    qr.start();
+    await qr.flush();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sr.getState().events.map((e) => e.name)).toEqual(['Dinner']);
+    expect(sr.getState().pending).toBe(0);
+    expect(postRecord).not.toHaveBeenCalled();
+    await expect(qr.enqueueRecord(put('e8', 'Nope'))).rejects.toThrow(/read-only/);
+    await qr.discard();
+    expect(await db.queueList(TRIP)).toHaveLength(1);
+    qr.stop();
+    sr.stop();
   });
 });

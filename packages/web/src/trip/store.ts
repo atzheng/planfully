@@ -191,16 +191,21 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
   let hydrated = false;
   // Cache writes run in order; none happen after stop() (a replaced store must not touch the cache).
   let cacheQueue: Promise<unknown> = Promise.resolve();
+  // Set when the cache refused this session's snapshot because it holds the owner's row for this
+  // trip (a link opened the same trip): then nothing else of this session touches that row.
+  let cacheOff = false;
   const queueCache = (fn: (c: OfflineDb) => Promise<void>) => {
-    if (!cache) return;
-    cacheQueue = cacheQueue.then(() => (started ? safely(() => fn(cache)) : undefined));
+    if (!cache || cacheOff) return;
+    cacheQueue = cacheQueue.then(() =>
+      started && !cacheOff ? safely(() => fn(cache)) : undefined,
+    );
   };
   const persist = (stored: StoredRecord[], lastSeq: number, replace: boolean) => {
     const meta = store.getState().meta;
     if (!meta) return;
     const secret = cacheSecret ?? undefined;
     queueCache(async (c) => {
-      await c.saveSnapshot({
+      const saved = await c.saveSnapshot({
         tripId: opts.tripId,
         secret,
         meta,
@@ -208,6 +213,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
         records: stored,
         replace,
       });
+      if (saved === 'skipped') cacheOff = true;
       if (secret !== undefined && cacheSecret === secret) cacheSecret = null;
     });
   };
@@ -380,6 +386,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
         // Keep showing the last data; a revoked link is fatal.
         const cur = get().error;
         if (err.kind === 'unauthorized' || err.kind === 'undecryptable') {
+          secretBytes = null;
           set({ status: 'error', error: err });
           markCacheRevoked(err);
         } else {
@@ -607,6 +614,9 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
     },
     stop() {
       started = false;
+      // Once keys exist the secret is not needed (a cached trip refreshes meta with the token
+      // alone). Before that a restart (StrictMode) still has to resolve access, so keep it.
+      if (store.getState().keys) secretBytes = null;
       clearInterval(timer);
       clearTimeout(retryTimer);
       window.removeEventListener('focus', onFocus);
