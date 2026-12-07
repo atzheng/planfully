@@ -16,6 +16,11 @@ import {
   sealWithEphemeral,
   toBase64,
   toBase64Url,
+  deriveLinkKeys,
+  derivePublicKey,
+  unwrapPrivateKey,
+  wrapPrivateKey,
+  wrapPrivateKeyWithNonce,
 } from '../src/crypto';
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -28,6 +33,9 @@ const FIXED = {
   ephemeralPrivate: fill(32, 3),
   nonce: fill(12, 5),
   plaintext: new TextEncoder().encode('Flight AB123 departs 09:30'),
+  linkSecret: fill(32, 11),
+  wrapNonce: fill(12, 13),
+  wrapTripId: 'trip-123',
 };
 
 async function generate() {
@@ -37,6 +45,13 @@ async function generate() {
     FIXED.plaintext,
     FIXED.ephemeralPrivate,
     FIXED.nonce,
+  );
+  const link = await deriveLinkKeys(FIXED.linkSecret);
+  const wrapped = await wrapPrivateKeyWithNonce(
+    link.wrapKey,
+    k.privateKey,
+    FIXED.wrapTripId,
+    FIXED.wrapNonce,
   );
   return {
     secretHex: hex(FIXED.secret),
@@ -55,6 +70,15 @@ async function generate() {
       nonceHex: hex(FIXED.nonce),
       plaintext: new TextDecoder().decode(FIXED.plaintext),
       sealedHex: hex(sealed),
+    },
+    wrap: {
+      linkSecretHex: hex(FIXED.linkSecret),
+      accessToken: link.accessToken,
+      wrapKeyHex: hex(link.wrapKey),
+      tripId: FIXED.wrapTripId,
+      privateKeyHex: hex(k.privateKey),
+      nonceHex: hex(FIXED.wrapNonce),
+      wrappedHex: hex(wrapped),
     },
   };
 }
@@ -194,5 +218,111 @@ describe('encoding', () => {
     expect(fromBase64(toBase64(b))).toEqual(b);
     expect(fromBase64Url(toBase64Url(b))).toEqual(b);
     expect(toBase64Url(b)).not.toMatch(/[+/=]/);
+  });
+});
+
+describe('revocable links', () => {
+  const tripId = 'trip-abc';
+  const setup = async () => {
+    const owner = await deriveTripKeys(generateSecret());
+    const link = await deriveLinkKeys(generateSecret());
+    const wrapped = await wrapPrivateKey(link.wrapKey, owner.privateKey, tripId);
+    return { owner, link, wrapped };
+  };
+
+  it('vectors.json wrap matches', async () => {
+    const w = vectors.wrap;
+    const link = await deriveLinkKeys(unhex(w.linkSecretHex));
+    expect(link.accessToken).toBe(w.accessToken);
+    expect(hex(link.wrapKey)).toBe(w.wrapKeyHex);
+    const wrapped = await wrapPrivateKeyWithNonce(
+      link.wrapKey,
+      unhex(w.privateKeyHex),
+      w.tripId,
+      unhex(w.nonceHex),
+    );
+    expect(hex(wrapped)).toBe(w.wrappedHex);
+    expect(wrapped.length).toBe(61);
+    expect(hex(await unwrapPrivateKey(link.wrapKey, unhex(w.wrappedHex), w.tripId))).toBe(
+      w.privateKeyHex,
+    );
+  });
+
+  it('wrap/unwrap round-trips', async () => {
+    const { owner, link, wrapped } = await setup();
+    expect(wrapped.length).toBe(61);
+    expect(wrapped[0]).toBe(1);
+    expect(await unwrapPrivateKey(link.wrapKey, wrapped, tripId)).toEqual(owner.privateKey);
+  });
+
+  it('uses a fresh nonce each time', async () => {
+    const { owner, link, wrapped } = await setup();
+    const again = await wrapPrivateKey(link.wrapKey, owner.privateKey, tripId);
+    expect(again).not.toEqual(wrapped);
+  });
+
+  it.each([
+    ['version', 0],
+    ['nonce', 1],
+    ['nonce end', 12],
+    ['ciphertext', 13],
+    ['ciphertext end', 44],
+    ['tag', 45],
+    ['tag end', 60],
+  ])('rejects a flipped byte in %s', async (_name, i) => {
+    const { link, wrapped } = await setup();
+    const bad = wrapped.slice();
+    bad[i] = (bad[i] ?? 0) ^ 0x01;
+    await expect(unwrapPrivateKey(link.wrapKey, bad, tripId)).rejects.toThrow();
+  });
+
+  it('rejects an unknown version byte even with a valid body', async () => {
+    const { link, wrapped } = await setup();
+    const bad = wrapped.slice();
+    bad[0] = 2;
+    await expect(unwrapPrivateKey(link.wrapKey, bad, tripId)).rejects.toThrow(/version/);
+  });
+
+  it('rejects the wrong trip id', async () => {
+    const { link, wrapped } = await setup();
+    await expect(unwrapPrivateKey(link.wrapKey, wrapped, 'trip-other')).rejects.toThrow();
+  });
+
+  it('rejects the wrong key', async () => {
+    const { wrapped } = await setup();
+    const other = await deriveLinkKeys(generateSecret());
+    await expect(unwrapPrivateKey(other.wrapKey, wrapped, tripId)).rejects.toThrow();
+  });
+
+  it('rejects wrong lengths', async () => {
+    const { link, wrapped } = await setup();
+    await expect(unwrapPrivateKey(link.wrapKey, wrapped.slice(0, 60), tripId)).rejects.toThrow();
+    await expect(
+      unwrapPrivateKey(link.wrapKey, new Uint8Array([...wrapped, 0]), tripId),
+    ).rejects.toThrow();
+    await expect(unwrapPrivateKey(link.wrapKey, new Uint8Array(0), tripId)).rejects.toThrow();
+    await expect(unwrapPrivateKey(link.wrapKey.slice(0, 16), wrapped, tripId)).rejects.toThrow();
+    await expect(wrapPrivateKey(link.wrapKey, new Uint8Array(31), tripId)).rejects.toThrow();
+    await expect(
+      wrapPrivateKey(link.wrapKey.slice(0, 31), new Uint8Array(32), tripId),
+    ).rejects.toThrow();
+  });
+
+  it('deriveLinkKeys access token equals deriveTripKeys for the same secret', async () => {
+    const s = generateSecret();
+    expect((await deriveLinkKeys(s)).accessToken).toBe((await deriveTripKeys(s)).accessToken);
+  });
+
+  it('wrapKey differs from the private key and the access token', async () => {
+    const s = generateSecret();
+    const link = await deriveLinkKeys(s);
+    const trip = await deriveTripKeys(s);
+    expect(link.wrapKey).not.toEqual(trip.privateKey);
+    expect(toBase64Url(link.wrapKey)).not.toBe(link.accessToken);
+  });
+
+  it('derivePublicKey matches deriveTripKeys', async () => {
+    const k = await deriveTripKeys(generateSecret());
+    expect(derivePublicKey(k.privateKey)).toEqual(k.publicKey);
   });
 });

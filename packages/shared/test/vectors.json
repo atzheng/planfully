@@ -15,5 +15,14 @@
     "nonceHex": "050505050505050505050505",
     "plaintext": "Flight AB123 departs 09:30",
     "sealedHex": "015dfedd3b6bd47f6fa28ee15d969d5bb0ea53774d488bdaf9df1c6e0124b3ef220505050505050505050505051af734d440bf6ebeadb91b20a64de4210d15c40cdb2128f6c2533c00461efb976f3cdea47e42fc4b7c24"
+  },
+  "wrap": {
+    "linkSecretHex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "accessToken": "VLlCclnJpWgSOivVndRnzxZ21_g8aWq6ih9GHZkKYgk",
+    "wrapKeyHex": "23ae6c22c97768b6fa4da3eff576b746896bdf5fef25b9b0fedf2eb221b2defd",
+    "tripId": "trip-123",
+    "privateKeyHex": "8cbc877ecbec8f2734acc66fa1a97027dcb0fa3ddd18f35988ddf2783cd0461f",
+    "nonceHex": "0d0d0d0d0d0d0d0d0d0d0d0d",
+    "wrappedHex": "010d0d0d0d0d0d0d0d0d0d0d0ddf62b6772d85e61cb79c5fa3d4f6a3f2bea90faf9f8d0437a3fdaeaf81803642a2ddc394fdc8526b3214222ad804b7f5"
   }
 }
