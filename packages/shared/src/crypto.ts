@@ -62,6 +62,22 @@ export async function deriveTripKeys(
   return { privateKey, publicKey, accessToken };
 }
 
+/** Link secrets use the same access-token derivation as owner secrets, plus a wrap key. */
+export async function deriveLinkKeys(
+  linkSecret: Uint8Array,
+): Promise<{ accessToken: string; wrapKey: Uint8Array }> {
+  return {
+    accessToken: toBase64Url(
+      hkdf(sha256, linkSecret, undefined, enc.encode('planfully/access/v1'), 32),
+    ),
+    wrapKey: hkdf(sha256, linkSecret, undefined, enc.encode('planfully/wrap/v1'), 32),
+  };
+}
+
+export function derivePublicKey(privateKey: Uint8Array): Uint8Array {
+  return x25519.getPublicKey(privateKey);
+}
+
 export async function hashAccessToken(token: string): Promise<string> {
   return toHex(new Uint8Array(await subtle().digest('SHA-256', buf(enc.encode(token)))));
 }
@@ -166,5 +182,68 @@ export async function dedupeTag(
   );
   return toHex(
     new Uint8Array(await subtle().sign('HMAC', key, buf(enc.encode(`${type}\n${normalised}`)))),
+  );
+}
+
+const WRAP_VERSION = 0x01;
+const WRAP_INFO = 'planfully/wrap/v1';
+const WRAPPED_LENGTH = 1 + 12 + 32 + 16;
+
+const wrapAad = (tripId: string): Uint8Array => enc.encode(`${WRAP_INFO}\n${tripId}`);
+
+/**
+ * Wrap with a caller-supplied nonce. Internal and test-only: production code must use
+ * `wrapPrivateKey`, which draws the nonce from the CSPRNG. Reusing a nonce under the same
+ * wrap key breaks confidentiality.
+ */
+export async function wrapPrivateKeyWithNonce(
+  wrapKey: Uint8Array,
+  privateKey: Uint8Array,
+  tripId: string,
+  nonce: Uint8Array,
+): Promise<Uint8Array> {
+  if (wrapKey.length !== 32) throw new Error('invalid wrap key length');
+  if (privateKey.length !== 32) throw new Error('invalid private key length');
+  if (nonce.length !== 12) throw new Error('invalid nonce length');
+  const key = await subtle().importKey('raw', buf(wrapKey), 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(
+    await subtle().encrypt(
+      { name: 'AES-GCM', iv: buf(nonce), additionalData: buf(wrapAad(tripId)) },
+      key,
+      buf(privateKey),
+    ),
+  );
+  return concat(new Uint8Array([WRAP_VERSION]), nonce, ct);
+}
+
+export function wrapPrivateKey(
+  wrapKey: Uint8Array,
+  privateKey: Uint8Array,
+  tripId: string,
+): Promise<Uint8Array> {
+  return wrapPrivateKeyWithNonce(
+    wrapKey,
+    privateKey,
+    tripId,
+    globalThis.crypto.getRandomValues(new Uint8Array(12)),
+  );
+}
+
+export async function unwrapPrivateKey(
+  wrapKey: Uint8Array,
+  wrapped: Uint8Array,
+  tripId: string,
+): Promise<Uint8Array> {
+  if (wrapKey.length !== 32) throw new Error('invalid wrap key length');
+  if (wrapped.length !== WRAPPED_LENGTH) throw new Error('invalid wrapped key length');
+  if (wrapped[0] !== WRAP_VERSION) throw new Error(`unsupported wrapped version ${wrapped[0]}`);
+  const key = await subtle().importKey('raw', buf(wrapKey), 'AES-GCM', false, ['decrypt']);
+  // AES-GCM rejects on tag mismatch (tamper, wrong key or wrong trip via the AAD).
+  return new Uint8Array(
+    await subtle().decrypt(
+      { name: 'AES-GCM', iv: buf(wrapped.subarray(1, 13)), additionalData: buf(wrapAad(tripId)) },
+      key,
+      buf(wrapped.subarray(13)),
+    ),
   );
 }
