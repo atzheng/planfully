@@ -1,6 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import { defaultSystem, isUnitSystem, UNITS_KEY, unitsFor } from './units';
-import type { Units, UnitSystem } from './units';
+import {
+  UNITS_KEY,
+  defaultSystem,
+  isUnitSystem,
+  unitsFor,
+  type UnitSystem,
+  type Units,
+} from '@planfully/shared';
 
 // A per-viewer preference (planfully-x89): localStorage, falling back to the locale's default.
 function read(): UnitSystem {

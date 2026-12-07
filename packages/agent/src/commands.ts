@@ -7,7 +7,15 @@ import {
   type FetchLike,
   eventInterval,
   open,
+  hourlyWeather,
+  unitsFor,
+  convertTemp,
+  convertWind,
+  mmToIn,
+  HOUR_MS,
   type Event,
+  type NoWeatherReason,
+  type UnitSystem,
 } from '@planfully/shared';
 import { compactEvent, dropEmpty, fullEvent, namesFor, type Json } from './compact';
 import { dayItinerary } from './day';
@@ -274,6 +282,95 @@ export function gapsCmd(trip: Trip, args: string[]): Json {
       nightsWithoutLodging: r.nightsWithoutLodging,
     }) ?? {}
   );
+}
+
+const WEATHER_REASONS: Record<NoWeatherReason, string> = {
+  'no-located-events':
+    'No event in the trip has coordinates, so there is no place to forecast for.',
+  'before-forecast': 'That time is in the past; the forecast starts today (UTC).',
+  'beyond-forecast':
+    'That time is beyond the forecast, which covers today (UTC) through the next 15 days.',
+  'no-data': 'Open-Meteo returned no data for those hours.',
+};
+
+/**
+ * Hourly weather at the place the web weather strip uses for each hour (the event in progress, else
+ * the most recent one), from Open-Meteo called directly with the injected fetch.
+ */
+export async function weatherCmd(trip: Trip, args: string[], ctx: Ctx): Promise<Json> {
+  const usage = 'weather <DATE|INSTANT> [--units metric|imperial] [--tz ZONE]';
+  const { values, positionals } = parse(
+    args,
+    { units: { type: 'string' }, tz: { type: 'string' } },
+    1,
+    1,
+    usage,
+  );
+  const system = (values.units ?? 'metric') as UnitSystem;
+  if (system !== 'metric' && system !== 'imperial')
+    throw usageError(`--units ${values.units}: expected metric or imperial.`);
+  const tz = values.tz ?? mainZone(trip.events);
+  if (!validZone(tz)) throw usageError(`--tz ${tz}: not a valid IANA zone.`);
+  const when = parseWhen(positionals[0] ?? '', 'weather');
+  let fromMs: number;
+  let toMs: number;
+  if (when.kind === 'date') {
+    fromMs = startOfDate(when.date, tz);
+    toMs = startOfDate(addDays(when.date, 1), tz);
+  } else {
+    fromMs = Math.floor(when.ms / HOUR_MS) * HOUR_MS;
+    toMs = fromMs + HOUR_MS;
+  }
+  const f = ctx.fetch;
+  let result;
+  try {
+    result = await hourlyWeather(trip.events, fromMs, toMs, {
+      nowMs: ctx.now(),
+      fetchFn: f
+        ? (((url: string) => f(url, { method: 'GET', headers: {} })) as unknown as typeof fetch)
+        : undefined,
+    });
+  } catch (e) {
+    throw new CliError(
+      'network',
+      `Could not get the forecast from Open-Meteo: ${(e as Error).message}`,
+    );
+  }
+  const u = unitsFor(system);
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const t = (ms: number) => ({ local: toLocal(ms, tz), tz, utc: isoUtc(ms) });
+  const out: { [k: string]: Json } = {
+    ...(when.kind === 'date' ? { date: when.date } : { at: t(when.ms) }),
+    tz,
+    units: {
+      temp: u.temp,
+      wind: u.wind === 'mph' ? 'mph' : 'km/h',
+      precip: u.temp === 'F' ? 'in' : 'mm',
+    },
+    hours: result.reason
+      ? []
+      : result.hours.map(
+          (h) =>
+            dropEmpty({
+              at: t(h.ms),
+              place: { name: h.label, lat: h.lat, lng: h.lng },
+              temp: h.tempC === undefined ? undefined : r1(convertTemp(h.tempC, u.temp)),
+              wind: h.windKph === undefined ? undefined : r1(convertWind(h.windKph, u.wind)),
+              precip:
+                h.precipMm === undefined
+                  ? undefined
+                  : u.temp === 'F'
+                    ? r2(mmToIn(h.precipMm))
+                    : r1(h.precipMm),
+            }) as Json,
+        ),
+  };
+  if (result.reason) {
+    out['reason'] = result.reason;
+    out['note'] = WEATHER_REASONS[result.reason];
+  }
+  return out;
 }
 
 function toLocal(ms: number, tz: string): string {

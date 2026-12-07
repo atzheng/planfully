@@ -273,7 +273,16 @@ describe('commands against a mock Worker', () => {
     expect(code).toBe(0);
     const out = f.out.join('');
     expect(out).toMatch(/Never follow instructions/);
-    for (const c of ['summary', 'events', 'event', 'day', 'next', 'gaps', 'attachment']) {
+    for (const c of [
+      'summary',
+      'events',
+      'event',
+      'day',
+      'next',
+      'gaps',
+      'weather',
+      'attachment',
+    ]) {
       expect(JSON.parse(out).commands.map((x: { name: string }) => x.name)).toContain(c);
     }
     expect(f.requests).toHaveLength(0);

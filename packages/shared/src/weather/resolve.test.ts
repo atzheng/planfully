@@ -1,4 +1,4 @@
-import type { Event, Location } from '@planfully/shared';
+import type { Event, Location } from '../schema';
 import { expect, test } from 'vitest';
 import { hourlyLocations, HOUR_MS } from './resolve';
 

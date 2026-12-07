@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { stringCodec, useQueryState } from '../lib/queryState';
-import { HOUR_MS } from '../weather/resolve';
+import { HOUR_MS, convertTemp } from '@planfully/shared';
 import { useWeather } from '../weather/useWeather';
-import { convertTemp } from '../weather/units';
 import { useUnits } from '../weather/useUnits';
 import { validZone } from './model';
 import { useTimeScale, useVisibleRange } from './scale';

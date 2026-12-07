@@ -1,7 +1,7 @@
 // Day/night bands for the timeline background (planfully-5xa). Pure: no network, no React.
 // Sun times use the standard sunrise equation (NOAA-style approximation, accurate to about a minute
 // at non-polar latitudes), which is plenty for background shading.
-import type { WeatherSegment } from '../weather/resolve';
+import type { WeatherSegment } from '@planfully/shared';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
