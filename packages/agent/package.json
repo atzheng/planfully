@@ -1,0 +1,30 @@
+{
+  "name": "@planfully/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Stateless CLI for agents: read a Planfully trip from its pasted URL",
+  "bin": {
+    "planfully-agent": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -b",
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@planfully/shared": "workspace:*",
+    "luxon": "^3.7.2"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.6",
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.12"
+  }
+}

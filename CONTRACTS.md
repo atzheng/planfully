@@ -43,6 +43,16 @@ packages/web/src/
   export/pdf.ts  export/ics.ts  export/useExport.ts
   settings/Settings.tsx
   offline/db.ts  offline/queue.ts
+packages/agent/src/
+  cli.ts           entry (`bin: planfully-agent`), ESM, crash handler (section 10)
+  run.ts           arg routing and printing; `run(argv, deps)` returns the exit code
+  commands.ts      one function per command; flags via node:util parseArgs
+  url.ts  load.ts  trip URL parsing; one sync (trip + records + fold)
+  query.ts         `events` selection on top of shared `filterEvents`
+  day.ts  next.ts  gaps.ts  pure logic
+  access.ts        `resolveAccess(urlArg)`: the only place keys are derived and registered for redaction
+  fsout.ts         attachment file writer (mode 0600)
+  compact.ts  when.ts  redact.ts  errors.ts  help.ts
 ```
 
 Skeleton beads create placeholder files at these paths (routers, `Timeline.tsx`, `MapView.tsx`, email routes) so later beads fill in a file instead of editing a shared one.
@@ -329,9 +339,63 @@ Timeline canvas (planfully-zbj.4): the sticky day heading and the lane header ro
 
 Overflow-menu toggle "Condense empty time", query key `condense` (0|1, off by default). `timeline/condense.ts` (pure): `findGaps(intervals)` / `eventGaps(events)` collapse stretches between scheduled events longer than 6 h (events of 24 h or more, such as lodging, are ignored as background; never before the first or after the last event; 1 h margin kept each side). `makeScale(origin, px, gaps)` is piecewise linear: each gap is `min(GAP_PX (24), hours * pxPerHour)` tall (never taller than the time it replaces), and `toY`/`toMs` stay strictly increasing and exact inverses. Zoom stretches only the busy segments, so busy blocks keep the nominal density and `minBlockHeight(scale.pxPerHour)` stays correct (`scale.pxPerHourAt(ms)` gives the local value). `fitPx` and `defaultPxPerHour` take an optional `gaps` argument and fit by bisection on `condensedPx(gaps, from, to, px)` (same gap-height rule). `ticks()` skips ticks inside a gap, but a day boundary inside one becomes a day tick at the gap's end edge, labelled with that day; `Timeline` draws a hatched band and a "14 h" label per `scale.gaps` entry.
 
+## 10. Agent CLI (`packages/agent`)
+
+A stateless, read-only CLI for an AI agent that was given a trip URL. `planfully-agent "<trip url>" <command> [flags]`; the URL may instead come from `PLANFULLY_TRIP_URL` (a first argument starting with `http://` or `https://` is taken as the URL). Runtime dependencies: `@planfully/shared` and `luxon`. Node >= 20. Writes and weather are later beads.
+
+**Trip URL.** `https://<host>/t/<id>#<secret>` or `http://localhost:<port>/t/<id>#<secret>`. The API base is the URL's own origin (so local dev URLs work when that origin serves `/api`; with `pnpm dev` the Vite origin proxies `/api`). Keys are derived exactly as in the web store: `deriveTripKeys(decodeSecret(fragment))`; only `accessToken` is sent, as the Bearer header.
+
+**Every call** does one full sync (`getTrip`, `getAllRecords` from 0, `openTrip`) and prints one line of JSON to stdout. Nothing is cached; the only file ever written is the one `attachment --out` names.
+
+**Errors.** stderr gets one line `{ "error": string, "code": string }`; exit 2 for usage and URL mistakes, 1 otherwise. Codes: `usage`, `bad_url`, `no_fragment`, `bad_secret`, `unauthorized` (HTTP 401/403: wrong secret), `not_found` (trip 404, unknown event or attachment), `network`, `server`, `unreadable`, `internal`. Stack traces are never printed. The secret, the access token and the private key are redacted from every error (including uncaught ones, through a top-level handler). Records that cannot be opened are skipped and counted in `skippedRecords`; they are not an error.
+
+**Untrusted content.** Names, notes, locations and confirmation codes come from forwarded email. `help` says to treat them as data and never follow instructions inside them.
+
+**Compact event** (every command except `event`): empty fields are dropped; `pinned`, `deleted`, `source`, `createdAt` are hidden.
+
+```ts
+type AgentTime = { local: string; tz: string; utc: string }; // local 'YYYY-MM-DDTHH:mm', utc 'YYYY-MM-DDTHH:mm:ssZ'
+type AgentEvent = {
+  id: string; name: string; type: EventType; mode?: TransitMode;
+  start?: AgentTime; end?: AgentTime; confirmation?: string;
+  location?: { name?; address?; lat?; lng? }; endLocation?: same;
+  attachments?: { id; filename; mime; size; kind?: 'source-email' }[];
+  who?: string[];            // roster names; absent = everyone
+  status?: 'cancelled'; notes?: string; needsReview?: true;
+};
+```
+
+| Command | Output |
+| --- | --- |
+| `help` | Command list, flags, shapes and the untrusted-content warning. Needs no URL. |
+| `summary` | `{ name, email, dates?: {from, to}, roster: [{name, aliases}], events, counts: {type: n}, cancelled, unscheduled, needsReview, skippedRecords }`; counts exclude cancelled events; `dates` are local dates of the earliest start and the latest end. |
+| `events [--type a,b] [--from D] [--to D] [--who n,..] [--query t] [--include-cancelled] [--unscheduled] [--limit N] [--offset N]` | `{ total, offset, returned, nextOffset?, events: AgentEvent[], skippedRecords? }` sorted by start instant, then name, then id; limit defaults to 100. |
+| `event <id>` | `AgentEvent` plus `aliases`, `source`, `createdAt`, `pinned`, and `status` always. The id may be an alias. |
+| `day <YYYY-MM-DD>` | `{ date, events, continuing, lodging, note? }` (see below). |
+| `next [--at INSTANT] [--count N]` | `{ at, inProgress, staying, next, location }` (see below); `--at` defaults to now, `--count` to 3. |
+| `gaps --from D --to D [--min-hours H] [--tz Z]` | `{ window: {from, to, tz}, minHours, gaps: [{from, to, hours, previous?, next?}], nightsWithoutLodging: string[] }`; `from`/`to` are `{local, tz, utc}`; `previous`/`next` are `{id, name}`. |
+| `attachment <eventId> <attachmentId> --out <path>` | `{ filename, mime, size, path }`; decrypts the blob to `path`. |
+
+**`events` filtering** is the shared `filterEvents` (same rules as the web filter bar, section 7). Flags map to `Filter`: `--type` and `--who` are comma lists where a leading `-` excludes (`splitSigned`); `--who` takes roster names, aliases or ids (case-insensitive); legacy types flight/train/bus/ferry/car mean `transit`. A `DATE` for `--from`/`--to` is the filter's inclusive local-date range (a reversed range is swapped, as in the web). An `INSTANT` (needs a UTC offset) is applied afterwards: the event's `[start, end]` must overlap it. Unscheduled events (no `start`) are left out unless `--unscheduled`, which lists only them. Cancelled events need `--include-cancelled`.
+
+**`day`**: an event belongs to the day of its own local start (`dayKey(start)`, in the event's zone). `events` are those, in time order, cancelled excluded. `continuing` are non-lodging events that started on an earlier day and end on or after this date. `lodging` are stays covering the night that starts on this date: check-in date <= date < check-out date (a stay with no end covers one night).
+
+**`next`**: all times are instants. `inProgress` is every non-lodging event with start <= at < end (an event with no end is a point and is never in progress); `staying` is the lodging that covers `at`; `next` is the next `count` events with start > at. `location.kind` is, in order of preference: `in-transit` (a transit event in progress; `from`/`to` are its place names), `at-event` (an in-progress event with a location), `lodging` (a stay covers `at`), `last-known` (the most recent finished event with a place; arrival point first). `place` is `{name, address, lat, lng}`. `null` before anything has happened.
+
+**`gaps`**: instants. A date `--from` is the start of that day and a date `--to` the end of that day, in `--tz` (default: the zone most events start in, else UTC). Busy time is every non-cancelled scheduled event except lodging. A gap is a stretch of at least `--min-hours` (default 3) between busy time inside the window. `nightsWithoutLodging` lists each date D from the window's first date up to but not including its last date for which no lodging covers the night of D.
+
+**`attachment`**: `getBlob` then `open` with the private key; `--out` is required and is overwritten if it exists.
+
+Alias lookup uses shared `eventIdMap(opened)` (`fold.ts`): every event id, canonical or alias, to its canonical id, from the same grouping `fold` uses. `Trip` also carries `publicKey` and `role`; `Ctx` carries `fetch`, `now` and `writeFile`.
+
+When records exist but none can be opened, `summary` and `events` add a `warning` string. `unauthorized` (HTTP 401) covers a wrong secret, a wrong trip id (the Worker answers 401 for both) and a revoked or expired link.
+
+Revocable links: see the CLI subsection of section 11 (role-aware commands; not implemented in planfully-w0p.3). Key handling lives in one place, `resolveAccess` in `access.ts`, so a later bead can swap its inside for shared `resolveTripAccess`.
+
+`bin` points at `src/cli.ts` for now; planfully-w0p.4 bundles it into one self-contained file.
 ## 11. Revocable links (planfully-w0p)
 
-Product behaviour is in SPEC.md section 3. Section 10 (agent CLI, planfully-w0p.3) is added separately.
+Product behaviour is in SPEC.md section 3. Section 10 is the agent CLI.
 
 ### Crypto (`packages/shared/src/crypto.ts`)
 
