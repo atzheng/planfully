@@ -4,6 +4,7 @@ import { Check, Copy, ExternalLink, FileText, Mail, MapPin, Pencil, Trash2 } fro
 import { stringCodec, useQueryState } from '../lib/queryState';
 import { useBlobCached } from '../offline/useBlobCached';
 import { fetchAttachment } from '../trip/attachments';
+import { useCapabilities } from '../trip/capabilities';
 import { useTripActions } from '../trip/actions';
 import { useTrip, useTripStore } from '../trip/store';
 import { Button } from '../ui/Button';
@@ -139,6 +140,24 @@ function AttachmentRow({
   const { state, run } = useOpenAttachment(a);
   const offline = useBlobCached(a.id, state);
   const isEmail = isEmailAttachment(a);
+  const { canOpenAttachments } = useCapabilities();
+
+  // A link without attachments: no button, no fetch.
+  if (!canOpenAttachments) {
+    return (
+      <li className={styles.file}>
+        <span className={styles.fileIcon} aria-hidden="true">
+          {isEmail ? <Mail size={16} /> : <FileText size={16} />}
+        </span>
+        <div className={styles.fileBody}>
+          <div className={styles.fileName}>{a.filename}</div>
+          <div className={styles.meta} data-testid="attachment-unavailable">
+            Attachments are not available with this link
+          </div>
+        </div>
+      </li>
+    );
+  }
 
   return (
     <li className={styles.file}>
@@ -237,6 +256,8 @@ function Actions({
   onDelete: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const { canWrite } = useCapabilities();
+  if (!canWrite) return null;
   if (confirming) {
     return (
       <>
@@ -282,6 +303,7 @@ function Details({
   onViewEmail: (a: Attachment) => void;
 }) {
   const roster = useTrip((s) => s.meta?.roster ?? []);
+  const { canWrite } = useCapabilities();
   const [copied, setCopied] = useState<'idle' | 'ok' | 'failed'>('idle');
   useEffect(() => {
     if (copied === 'idle') return;
@@ -377,9 +399,11 @@ function Details({
           </Row>
         )}
       </dl>
-      <div className={styles.actions} data-slot="event-actions">
-        <Actions event={event} onEdit={onEdit} onDelete={onDelete} />
-      </div>
+      {canWrite && (
+        <div className={styles.actions} data-slot="event-actions">
+          <Actions event={event} onEdit={onEdit} onDelete={onDelete} />
+        </div>
+      )}
     </>
   );
 }
@@ -398,6 +422,7 @@ function OpenSheet({ id, setId }: { id: string; setId: (v: string) => void }) {
   const [viewing, setViewing] = useState<Attachment | null>(null);
   const actions = useTripActions();
   const event = events.find((e) => e.id === id);
+  const { canWrite } = useCapabilities();
 
   return (
     <Sheet open onClose={close} label={event?.name ?? 'Event not found'} side>
@@ -419,7 +444,7 @@ function OpenSheet({ id, setId }: { id: string; setId: (v: string) => void }) {
       <WriteStatus />
       {!event ? (
         <p>This event may have been deleted.</p>
-      ) : editing ? (
+      ) : editing && canWrite ? (
         <EventForm
           initial={editing}
           onCancel={() => setEditing(null)}

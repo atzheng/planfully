@@ -5,6 +5,7 @@ import { Paperclip } from 'lucide-react';
 import { fromInstant, type Attachment, type Event } from '@planfully/shared';
 import { ApiError } from '../lib/api';
 import { getTripQueue } from '../offline/queue';
+import { READ_ONLY_MESSAGE, useCapabilities } from '../trip/capabilities';
 import { useTripActions } from '../trip/actions';
 import { FileTooLargeError, uploadAttachment, type UploadContext } from '../trip/attachments';
 import { useTrip, useTripStore } from '../trip/store';
@@ -53,6 +54,7 @@ function useUploader() {
   const tripId = useTrip((s) => s.tripId);
   const keys = useTrip((s) => s.keys);
   const store = useTripStore();
+  const { canUpload } = useCapabilities();
   const [progress, setProgress] = useState<Progress>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,6 +64,7 @@ function useUploader() {
     each: (file: File, ctx: UploadContext) => Promise<void>,
   ): Promise<void> {
     if (!keys || files.length === 0) return;
+    if (!canUpload) return setError(READ_ONLY_MESSAGE);
     const ctx: UploadContext = { tripId, ...keys, queue: getTripQueue(store) };
     const failures: string[] = [];
     setError(null);
@@ -103,6 +106,11 @@ function Status({ progress, error }: { progress: Progress; error: string | null 
 
 /** Attach one or more files to an existing event. */
 export function AttachButton({ event }: { event: Event }) {
+  const { canUpload } = useCapabilities();
+  return canUpload ? <AttachControl event={event} /> : null;
+}
+
+function AttachControl({ event }: { event: Event }) {
   const actions = useTripActions();
   const store = useTripStore();
   const input = useRef<HTMLInputElement>(null);

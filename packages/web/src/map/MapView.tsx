@@ -2,6 +2,7 @@ import { MarkerClusterer, type Renderer } from '@googlemaps/markerclusterer';
 import { AdvancedMarker, APIProvider, Map, useMap } from '@vis.gl/react-google-maps';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAddEvent } from '../event/AddEvent';
+import { useCapabilities } from '../trip/capabilities';
 import { stringCodec, useQueryState } from '../lib/queryState';
 import { useFilteredEvents } from '../filters/filter';
 import { MapPinOff } from 'lucide-react';
@@ -102,6 +103,7 @@ function MapCanvas({
   children?: ReactNode;
 }) {
   const dark = usePrefersDark();
+  const { canWrite } = useCapabilities();
   const model = useMemo(() => buildMapModel(events), [events]);
   return (
     <div className={styles.canvas} data-testid="map">
@@ -123,7 +125,7 @@ function MapCanvas({
         <FitBounds model={model} />
         <Paths model={model} />
         <ClusteredMarkers model={model} onOpen={onOpen} />
-        <AddAtPoint />
+        {canWrite && <AddAtPoint />}
         <LocateControl />
         {children}
       </Map>

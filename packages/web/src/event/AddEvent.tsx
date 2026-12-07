@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { Plus } from 'lucide-react';
 import { fromInstant, type Event } from '@planfully/shared';
+import { useCapabilities } from '../trip/capabilities';
 import { useTripActions } from '../trip/actions';
 import { useTrip, useTripStore } from '../trip/store';
 import { Button } from '../ui/Button';
@@ -64,14 +65,19 @@ export function AddEventProvider({ children }: { children: ReactNode }) {
   const counter = useRef(0);
   const lastOpen = useRef(0);
 
-  const open = useCallback((initial?: Partial<Event>) => {
-    // A touch long-press can raise both our timer and a contextmenu event: open once.
-    const now = Date.now();
-    if (now - lastOpen.current < 700) return;
-    lastOpen.current = now;
-    const start = initial ? undefined : defaultStart(centre.current?.() ?? null);
-    setDraft({ key: ++counter.current, initial: initial ?? (start ? { start } : {}) });
-  }, []);
+  const { canWrite } = useCapabilities();
+  const open = useCallback(
+    (initial?: Partial<Event>) => {
+      if (!canWrite) return;
+      // A touch long-press can raise both our timer and a contextmenu event: open once.
+      const now = Date.now();
+      if (now - lastOpen.current < 700) return;
+      lastOpen.current = now;
+      const start = initial ? undefined : defaultStart(centre.current?.() ?? null);
+      setDraft({ key: ++counter.current, initial: initial ?? (start ? { start } : {}) });
+    },
+    [canWrite],
+  );
 
   const api = useMemo<AddEventApi>(
     () => ({
@@ -129,7 +135,8 @@ function AddSheet({ initial, onClose }: { initial: Partial<Event>; onClose: () =
 export function AddEventButton() {
   const add = useAddEvent();
   const status = useTrip((s) => s.status);
-  if (!add || status !== 'ready') return null;
+  const { canWrite } = useCapabilities();
+  if (!add || status !== 'ready' || !canWrite) return null;
   return (
     <Button fab aria-label="Add event" title="Add event" onClick={() => add.open()}>
       <Plus size={24} aria-hidden="true" />

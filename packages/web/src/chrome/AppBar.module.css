@@ -193,3 +193,7 @@
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
+.viewOnly {
+  flex: none;
+  white-space: nowrap;
+}

@@ -6,6 +6,7 @@ import { ApiError, patchTrip } from '../lib/api';
 import { ArrowLeft } from 'lucide-react';
 import pages from '../pages/pages.module.css';
 import { ThemeToggle } from '../theme/ThemeToggle';
+import { useCapabilities } from '../trip/capabilities';
 import { useTrip } from '../trip/store';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -99,6 +100,7 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
   const accessToken = useTrip((s) => s.keys?.accessToken);
   const events = useTrip((s) => s.events);
   const setMeta = useTrip((s) => s.setMeta);
+  const { canWrite, canSeeTripEmail } = useCapabilities();
 
   const [roster, setRoster] = useState<RosterMember[]>(meta.roster);
   const [senders, setSenders] = useState<string[]>(meta.allowedSenders ?? []);
@@ -196,58 +198,70 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
           <h2 id="roster-h" className={styles.h2}>
             Travellers
           </h2>
-          <ul className={styles.list}>
-            {roster.map((m) => {
-              const refs = countReferences(events, m.id);
-              return (
-                <li key={m.id} className={styles.member}>
-                  <Input
-                    aria-label={`Name of ${m.name || 'traveller'}`}
-                    value={m.name}
-                    onChange={(e) =>
-                      setRoster(updateMember(roster, m.id, { name: e.target.value }))
-                    }
-                  />
-                  <AliasField
-                    name={m.name}
-                    value={m.aliases}
-                    onCommit={(aliases) => setRoster((r) => updateMember(r, m.id, { aliases }))}
-                  />
-                  {confirmId === m.id ? (
-                    <div className={styles.confirm} role="alert">
-                      <span>
-                        {refs} {refs === 1 ? 'event refers' : 'events refer'} to {m.name}. They will
-                        show &ldquo;Former participant&rdquo;.
-                      </span>
-                      <Button variant="danger" onClick={() => onRemoveMember(m.id)}>
-                        Remove anyway
+          {!canWrite && (
+            <ul className={styles.list} data-testid="roster-readonly">
+              {roster.map((m) => (
+                <li key={m.id}>{m.name}</li>
+              ))}
+              {roster.length === 0 && <li className={styles.hint}>No travellers.</li>}
+            </ul>
+          )}
+          {canWrite && (
+            <ul className={styles.list}>
+              {roster.map((m) => {
+                const refs = countReferences(events, m.id);
+                return (
+                  <li key={m.id} className={styles.member}>
+                    <Input
+                      aria-label={`Name of ${m.name || 'traveller'}`}
+                      value={m.name}
+                      onChange={(e) =>
+                        setRoster(updateMember(roster, m.id, { name: e.target.value }))
+                      }
+                    />
+                    <AliasField
+                      name={m.name}
+                      value={m.aliases}
+                      onCommit={(aliases) => setRoster((r) => updateMember(r, m.id, { aliases }))}
+                    />
+                    {confirmId === m.id ? (
+                      <div className={styles.confirm} role="alert">
+                        <span>
+                          {refs} {refs === 1 ? 'event refers' : 'events refer'} to {m.name}. They
+                          will show &ldquo;Former participant&rdquo;.
+                        </span>
+                        <Button variant="danger" onClick={() => onRemoveMember(m.id)}>
+                          Remove anyway
+                        </Button>
+                        <Button onClick={() => setConfirmId(null)}>Cancel</Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        className={styles.remove}
+                        aria-label={`Remove ${m.name || 'traveller'}`}
+                        onClick={() => onRemoveMember(m.id)}
+                      >
+                        Remove
                       </Button>
-                      <Button onClick={() => setConfirmId(null)}>Cancel</Button>
-                    </div>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      className={styles.remove}
-                      aria-label={`Remove ${m.name || 'traveller'}`}
-                      onClick={() => onRemoveMember(m.id)}
-                    >
-                      Remove
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-            {roster.length === 0 && <li className={styles.hint}>No travellers yet.</li>}
-          </ul>
-          <form className={styles.addRow} onSubmit={onAddMember}>
-            <Input
-              aria-label="New traveller name"
-              placeholder="New traveller"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
-            <Button type="submit">Add</Button>
-          </form>
+                    )}
+                  </li>
+                );
+              })}
+              {roster.length === 0 && <li className={styles.hint}>No travellers yet.</li>}
+            </ul>
+          )}
+          {canWrite && (
+            <form className={styles.addRow} onSubmit={onAddMember}>
+              <Input
+                aria-label="New traveller name"
+                placeholder="New traveller"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+              <Button type="submit">Add</Button>
+            </form>
+          )}
           {rosterMsg && (
             <p role="alert" className={styles.error}>
               {rosterMsg}
@@ -255,86 +269,92 @@ function SettingsForm({ meta }: { meta: TripMeta }) {
           )}
         </section>
 
-        <section className={styles.section} aria-labelledby="senders-h">
-          <h2 id="senders-h" className={styles.h2}>
-            Allowed senders
-          </h2>
-          <p className={styles.hint}>
-            Only mail from these addresses is accepted at the trip address.
-          </p>
-          <ul className={styles.list}>
-            {senders.map((s) => (
-              <li key={s} className={styles.sender}>
-                <span className={styles.senderText}>{s}</span>
-                <Button
-                  variant="ghost"
-                  className={styles.remove}
-                  aria-label={`Remove ${s}`}
-                  onClick={() => {
-                    setSenders(removeSender(senders, s));
-                    setSaveMsg(null);
-                  }}
-                >
-                  Remove
-                </Button>
-              </li>
-            ))}
-            {senders.length === 0 && <li className={styles.hint}>No allowed senders yet.</li>}
-          </ul>
-          <form className={styles.addRow} onSubmit={onAddSender} noValidate>
-            <Input
-              type="email"
-              inputMode="email"
-              aria-label="New allowed sender"
-              placeholder="name@example.com"
-              value={newSender}
-              onChange={(e) => setNewSender(e.target.value)}
-            />
-            <Button type="submit">Add</Button>
-          </form>
-          {senderMsg && (
-            <p role="alert" className={styles.error}>
-              {senderMsg}
+        {canSeeTripEmail && (
+          <section className={styles.section} aria-labelledby="senders-h">
+            <h2 id="senders-h" className={styles.h2}>
+              Allowed senders
+            </h2>
+            <p className={styles.hint}>
+              Only mail from these addresses is accepted at the trip address.
             </p>
-          )}
-        </section>
+            <ul className={styles.list}>
+              {senders.map((s) => (
+                <li key={s} className={styles.sender}>
+                  <span className={styles.senderText}>{s}</span>
+                  <Button
+                    variant="ghost"
+                    className={styles.remove}
+                    aria-label={`Remove ${s}`}
+                    onClick={() => {
+                      setSenders(removeSender(senders, s));
+                      setSaveMsg(null);
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+              {senders.length === 0 && <li className={styles.hint}>No allowed senders yet.</li>}
+            </ul>
+            <form className={styles.addRow} onSubmit={onAddSender} noValidate>
+              <Input
+                type="email"
+                inputMode="email"
+                aria-label="New allowed sender"
+                placeholder="name@example.com"
+                value={newSender}
+                onChange={(e) => setNewSender(e.target.value)}
+              />
+              <Button type="submit">Add</Button>
+            </form>
+            {senderMsg && (
+              <p role="alert" className={styles.error}>
+                {senderMsg}
+              </p>
+            )}
+          </section>
+        )}
 
-        <section className={styles.section} aria-labelledby="addr-h">
-          <h2 id="addr-h" className={styles.h2}>
-            Trip email address
-          </h2>
-          <CopyRow
-            label="Trip address"
-            value={email}
-            help="Forward bookings here. They are parsed into events."
-          />
-          <CopyRow
-            label="Receipts address"
-            value={receipts}
-            help="Forward receipts here. They are filed as receipts without parsing."
-          />
-        </section>
+        {canSeeTripEmail && meta.address && (
+          <section className={styles.section} aria-labelledby="addr-h">
+            <h2 id="addr-h" className={styles.h2}>
+              Trip email address
+            </h2>
+            <CopyRow
+              label="Trip address"
+              value={email}
+              help="Forward bookings here. They are parsed into events."
+            />
+            <CopyRow
+              label="Receipts address"
+              value={receipts}
+              help="Forward receipts here. They are filed as receipts without parsing."
+            />
+          </section>
+        )}
 
         <LinksSection />
 
         <p className={styles.hint}>
-          Traveller names and allowed senders are stored unencrypted on the server, because it needs
-          them to route and parse email.
+          Traveller names{canSeeTripEmail ? ' and allowed senders are' : ' are'} stored unencrypted
+          on the server, because it needs them to route and parse email.
         </p>
 
-        <div className={styles.saveBar}>
-          <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
-            {busy ? 'Saving...' : 'Save changes'}
-          </Button>
-          {saveMsg && (
-            <span
-              role={saveMsg.ok ? 'status' : 'alert'}
-              className={saveMsg.ok ? styles.hint : styles.error}
-            >
-              {saveMsg.text}
-            </span>
-          )}
-        </div>
+        {canWrite && (
+          <div className={styles.saveBar}>
+            <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
+              {busy ? 'Saving...' : 'Save changes'}
+            </Button>
+            {saveMsg && (
+              <span
+                role={saveMsg.ok ? 'status' : 'alert'}
+                className={saveMsg.ok ? styles.hint : styles.error}
+              >
+                {saveMsg.text}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </>
   );
