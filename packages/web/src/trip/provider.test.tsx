@@ -19,6 +19,7 @@ const META = (name: string) => ({
   roster: [],
   allowedSenders: [],
   createdAt: '2026-01-01T00:00:00.000Z',
+  role: 'owner' as const,
 });
 
 const secretA = generateSecret();

@@ -3,8 +3,9 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import type { Env } from '../env';
+import type { LinkRow } from '../db/links';
 import { createTrip, updateTrip, type TripRow } from '../db/trips';
-import { requireAdmin, type TripEnv } from './auth';
+import { allowRoles, requireAdmin, type Role, type TripEnv } from './auth';
 
 const publicKey = z.string().refine((s) => {
   try {
@@ -68,7 +69,7 @@ async function readLimitedText(req: Request): Promise<string> {
   return new TextDecoder().decode(all);
 }
 
-async function parseBody<T>(req: Request, schema: z.ZodType<T>): Promise<T> {
+export async function parseBody<T>(req: Request, schema: z.ZodType<T>): Promise<T> {
   const text = await readLimitedText(req);
   let json: unknown;
   try {
@@ -81,18 +82,35 @@ async function parseBody<T>(req: Request, schema: z.ZodType<T>): Promise<T> {
   return r.data;
 }
 
-/** Public view of a trip; never includes dedupeKey or accessTokenHash. */
-export function toTripMeta(row: TripRow, env: Env): TripMeta {
-  return {
+/**
+ * Public view of a trip for a caller of the given role; never includes dedupeKey or accessTokenHash.
+ * Non-owner roles get their link's wrappedKey and allowAttachments; 'read' does not get the trip
+ * address or allowed senders.
+ */
+export function toTripMeta(
+  row: TripRow,
+  env: Env,
+  role: Role = 'owner',
+  link: LinkRow | null = null,
+): TripMeta {
+  const meta: TripMeta = {
     id: row.id,
     name: row.name,
-    address: row.address,
     domain: env.TRIP_DOMAIN,
     publicKey: row.publicKey,
     roster: row.roster,
-    allowedSenders: row.allowedSenders,
     createdAt: row.createdAt,
+    role,
   };
+  if (role !== 'read') {
+    meta.address = row.address;
+    meta.allowedSenders = row.allowedSenders;
+  }
+  if (role !== 'owner' && link) {
+    meta.wrappedKey = link.wrappedKey;
+    meta.allowAttachments = link.allowAttachments;
+  }
+  return meta;
 }
 
 export const tripsRouter = new Hono<TripEnv>();
@@ -102,14 +120,19 @@ tripsRouter.post('/', async (c) => {
   await requireAdmin(c.env, c.req.header('Authorization'));
   const body = await parseBody(c.req.raw, CreateBody);
   const row = await createTrip(c.env, body);
-  return c.json({ id: row.id, address: row.address, domain: c.env.TRIP_DOMAIN }, 201);
+  return c.json(
+    { id: row.id, address: row.address, domain: c.env.TRIP_DOMAIN, role: 'owner' as const },
+    201,
+  );
 });
 
-tripsRouter.get('/:id', (c) => c.json(toTripMeta(c.get('trip'), c.env)));
+tripsRouter.get('/:id', allowRoles('owner', 'write', 'read'), (c) =>
+  c.json(toTripMeta(c.get('trip'), c.env, c.get('role'), c.get('link'))),
+);
 
-tripsRouter.patch('/:id', async (c) => {
+tripsRouter.patch('/:id', allowRoles('owner', 'write'), async (c) => {
   const patch = await parseBody(c.req.raw, PatchBody);
   const row = await updateTrip(c.env, c.get('trip').id, patch);
   if (!row) throw new HTTPException(404, { message: 'not found' });
-  return c.json(toTripMeta(row, c.env));
+  return c.json(toTripMeta(row, c.env, c.get('role'), c.get('link')));
 });

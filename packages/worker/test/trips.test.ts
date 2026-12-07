@@ -122,6 +122,7 @@ describe('GET /api/trips/:id', () => {
       'id',
       'name',
       'publicKey',
+      'role',
       'roster',
     ]);
     expect(meta).toMatchObject({

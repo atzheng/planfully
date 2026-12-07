@@ -8,7 +8,7 @@ import {
   MAX_BLOB_BYTES,
   putBlobStream,
 } from '../storage/blobs';
-import type { TripEnv } from './auth';
+import { allowRoles, requireAttachments, type TripEnv } from './auth';
 
 export const blobsRouter = new Hono<TripEnv>();
 
@@ -19,7 +19,7 @@ function blobId(raw: string | undefined): string {
 
 // Content-Length is required (411 otherwise): R2 needs a known length to stream,
 // and buffering up to 25 MB in a Worker is avoided deliberately.
-blobsRouter.put('/:blobId', async (c) => {
+blobsRouter.put('/:blobId', allowRoles('owner', 'write'), requireAttachments, async (c) => {
   const id = blobId(c.req.param('blobId'));
   const raw = c.req.header('Content-Length');
   if (raw === undefined || !/^\d+$/.test(raw)) {
@@ -41,7 +41,7 @@ blobsRouter.put('/:blobId', async (c) => {
   return c.body(null, 201);
 });
 
-blobsRouter.get('/:blobId', async (c) => {
+blobsRouter.get('/:blobId', allowRoles('owner', 'write', 'read'), requireAttachments, async (c) => {
   const stream = await getBlob(c.env, c.get('trip').id, blobId(c.req.param('blobId')));
   if (!stream) throw new HTTPException(404, { message: 'not found' });
   return new Response(stream, { headers: { 'Content-Type': 'application/octet-stream' } });
