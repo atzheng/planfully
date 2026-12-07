@@ -102,6 +102,14 @@ export const DEPTH_STEP_PX = 16;
  * at most (MAX_DEPTH + 1) blocks per column overlap in time; beyond that the deepest level is shared.
  */
 export const MAX_DEPTH = 4;
+/** Narrowest width kept for blocks beside rails: the reserved rail extent never exceeds lane - MIN_BESIDE_RAIL_PX. */
+export const MIN_BESIDE_RAIL_PX = 32;
+
+/** Rail extent (px) a lane `laneWidthPx` wide may reserve for rails; blocks keep MIN_BESIDE_RAIL_PX. Unlimited when the width is unknown. */
+export function maxRailExtentPx(laneWidthPx?: number): number {
+  if (laneWidthPx === undefined || !Number.isFinite(laneWidthPx)) return Infinity;
+  return Math.max(0, laneWidthPx - MIN_BESIDE_RAIL_PX);
+}
 
 /** Column cap for a lane `laneWidthPx` wide with `railPx` reserved for rails: floor((width - railPx) / 90) clamped to 1..MAX_COLUMNS. */
 export function maxColumnsForWidth(laneWidthPx: number, railPx = 0): number {
@@ -325,7 +333,7 @@ export function layoutEvents(
         if (r.top < top + height + ext && r.top + r.height > top - ext)
           n = Math.max(n, r.railX + r.railWidth);
       }
-      return n;
+      return Math.min(n, maxRailExtentPx(laneWidthPx));
     };
     let cluster: Block[] = [];
     let clusterEnd = -Infinity;
@@ -435,17 +443,18 @@ export function blockGeometry(
   /** Cascade depth after clamping to the available width. */
   depth: number;
 } {
-  const railPx = b.railInset;
+  const railPx = Math.min(b.railInset, maxRailExtentPx(laneWidthPx));
   const from = b.column / b.columns;
   const span = b.span / b.columns;
   const avail = (laneWidthPx - railPx) * span;
   const depth = Math.min(b.depth, maxDepthFor(avail));
-  const inset = 1 + depth * DEPTH_STEP_PX;
+  // Never inset past the column: the block keeps at least DEPTH_STEP_PX of width.
+  const inset = 1 + Math.max(0, Math.min(depth * DEPTH_STEP_PX, avail - 2 - DEPTH_STEP_PX));
   return {
     left: `calc((100% - ${railPx}px) * ${from} + ${inset}px)`,
     width: `calc((100% - ${railPx}px) * ${span} - ${1 + inset}px)`,
     x0: (laneWidthPx - railPx) * from + inset,
-    x1: (laneWidthPx - railPx) * (from + span) - 1,
+    x1: Math.max((laneWidthPx - railPx) * (from + span) - 1, (laneWidthPx - railPx) * from + inset),
     depth,
   };
 }
