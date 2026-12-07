@@ -104,7 +104,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     if (hash >= 0) registerSecret(u.slice(hash + 1));
     const hit = cache.get(u);
     if (hit && !fresh && deps.now() - hit.at <= SYNC_MAX_AGE_MS) return hit.trip;
-    const trip = await loadTrip(await resolveAccess(u), ctx.fetch);
+    const trip = await loadTrip(await resolveAccess(u, ctx.fetch), ctx.fetch);
     cache.set(u, { trip, at: deps.now() });
     log('synced trip');
     return trip;

@@ -223,4 +223,50 @@ describe('mcp server', () => {
     expect(f.err.join('')).not.toContain('Septime');
     expect(f.err.join('')).not.toContain(f.secret);
   });
+
+  test('read link: summary reports the role and every write tool is refused with no write', async () => {
+    const f = await makeFixture({ link: { role: 'read' } });
+    const { call } = await connect(f);
+    const s = await call('open_trip', { url: f.url });
+    expect(s.json.role).toBe('read');
+    f.files.set('a.png', new Uint8Array([1]));
+    const calls: [string, Record<string, unknown>][] = [
+      ['add_event', { name: 'X' }],
+      ['edit_event', { id: 'e-dinner', name: 'Y' }],
+      ['cancel_event', { id: 'e-dinner' }],
+      ['delete_event', { id: 'e-dinner' }],
+      ['restore_event', { id: 'e-cancel' }],
+      ['attach_file', { id: 'e-dinner', path: 'a.png' }],
+    ];
+    for (const [tool, args] of calls) {
+      for (const confirm of [undefined, true]) {
+        const r = await call(tool, { ...args, confirm });
+        expect(r.isError).toBe(true);
+        expect(r.json.code).toBe('unauthorized');
+      }
+    }
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('allowAttachments false: get_attachment and attach_file are refused, other writes work', async () => {
+    const f = await makeFixture({ link: { role: 'write', allowAttachments: false } });
+    const { call } = await connect(f);
+    f.files.set('a.png', new Uint8Array([1]));
+    const g = await call('get_attachment', {
+      url: f.url,
+      event_id: 'e-flight',
+      attachment_id: ATT_ID,
+      out: 'o.pdf',
+    });
+    expect(g.isError).toBe(true);
+    expect(g.text).toMatch(/does not allow attachments/);
+    for (const confirm of [false, true]) {
+      const a = await call('attach_file', { id: 'e-dinner', path: 'a.png', confirm });
+      expect(a.isError).toBe(true);
+      expect(a.text).toMatch(/does not allow attachments/);
+    }
+    expect(f.requests.filter((q) => q.url.includes('/blobs/'))).toEqual([]);
+    expect(f.written).toEqual([]);
+    expect((await call('cancel_event', { id: 'e-dinner', confirm: true })).json.written).toBe(true);
+  });
 });
