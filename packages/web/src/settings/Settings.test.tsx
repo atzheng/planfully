@@ -101,7 +101,11 @@ test('add member and sender, rename keeps id, save PATCHes and updates the store
   fireEvent.change(screen.getByLabelText('Name of Ann'), { target: { value: 'Anna' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(setMeta).toHaveBeenCalled());
-  const [url, init] = fetchMock.mock.calls[0] as [string, { method: string; body: string }];
+  // The owner's Links section also fetches (GET /links), so pick the PATCH call.
+  const patch = fetchMock.mock.calls.find(
+    (c) => (c[1] as { method?: string } | undefined)?.method === 'PATCH',
+  );
+  const [url, init] = patch as [string, { method: string; body: string }];
   expect(url).toBe('/api/trips/t1');
   expect(init.method).toBe('PATCH');
   const body = JSON.parse(init.body) as { roster: TripMeta['roster']; allowedSenders: string[] };
