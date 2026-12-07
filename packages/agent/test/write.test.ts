@@ -307,6 +307,19 @@ describe('write commands: access and secrets', () => {
     }
   });
 
+  test('an unknown role is refused too (fails closed)', async () => {
+    const trip = { role: 'admin', events: [], idMap: new Map() } as never;
+    const ctx = {
+      fetch: undefined,
+      now: () => 0,
+      writeFile: async () => {},
+      readFile: async () => new Uint8Array(),
+    };
+    await expect(writeCmd('add', trip, ['--name', 'x'], ctx)).rejects.toMatchObject({
+      code: 'unauthorized',
+    });
+  });
+
   test('a server refusal is a clean error without the secret', async () => {
     const f = await makeFixture();
     const real = f.deps.fetch;
@@ -323,7 +336,7 @@ describe('write commands: access and secrets', () => {
         : real(url, init);
     const r = await runJson(f, ['cancel', 'e-museum', '--yes']);
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/cannot make changes/);
+    expect(r.stderr).toMatch(/does not allow it/);
     expect(r.stderr).not.toContain(f.secret);
   });
 
