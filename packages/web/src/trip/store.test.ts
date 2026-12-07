@@ -389,17 +389,15 @@ describe('review fixes', () => {
   });
 });
 
-test('start, stop, start (StrictMode) derives once and ends ready', async () => {
+test('start, stop, start (StrictMode) resolves access once and ends ready', async () => {
   const r1 = await stored(1, put('e1', 'Dinner'));
   const { api, getTrip } = fakeApi([{ records: [r1], latestSeq: 1, more: false }]);
   const store = createTripStore({ tripId: 't1', fragment, api });
-  derive.count = 0;
   store.start();
   store.stop();
   store.start();
   await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
   store.stop();
-  expect(derive.count).toBe(1);
   expect(getTrip).toHaveBeenCalledTimes(1);
   expect(store.getState().events).toHaveLength(1);
 });

@@ -421,7 +421,9 @@ resolveTripAccess(client: ApiClient, tripId: string, secret: Uint8Array):
 1. Derive the token with `deriveLinkKeys(secret).accessToken`. For an owner secret this equals `deriveTripKeys(secret).accessToken`, so one derivation serves both; an owner secret and a link secret are told apart only by the server's answer.
 2. `GET /api/trips/:id` with that token. Errors propagate as `ApiError` (401/403/404 mean unauthorized to callers).
 3. `role === 'owner'`: `privateKey` from `deriveTripKeys(secret)`; `allowAttachments` is true. Otherwise unwrap `meta.wrappedKey` with `deriveLinkKeys(secret).wrapKey`; a missing `wrappedKey` for a non-owner role, or an unwrap failure, throws an error the store maps to `undecryptable`.
-4. `publicKey = derivePublicKey(privateKey)`. If its base64url differs from `meta.publicKey`, throw (the store maps it to `undecryptable`).
+4. For non-owner roles, `publicKey = derivePublicKey(privateKey)`; if its base64url differs from `meta.publicKey`, throw. (The owner path takes `publicKey` from `deriveTripKeys` and does no comparison: a wrong owner key already shows up as records that do not open.)
+
+All four failures throw `AccessError` with `code` `'missing-wrapped-key' | 'malformed-wrapped-key' | 'unwrap-failed' | 'public-key-mismatch'`; the store maps any `AccessError` to `undecryptable`. A non-owner response without `allowAttachments` is treated as `false` (fail closed). A `meta` without `role` (a server from before links) is treated as `'owner'`. `unwrapLinkKeys(secret, tripId, wrappedKey, publicKey)` (same file) does steps 3-4 for the non-owner path and is what the store uses to open a cached link trip offline.
 
 `createApiClient` gains `listLinks`, `createLink`, `revokeLink` (below); other requests are unchanged.
 

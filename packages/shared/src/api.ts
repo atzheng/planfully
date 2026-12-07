@@ -5,7 +5,7 @@
 // (or taken from globalThis) and described structurally.
 
 import type { StoredRecord } from './records';
-import type { Location, RosterMember, TripMeta } from './schema';
+import type { CreateLinkRequest, Location, RosterMember, TripLink, TripMeta } from './schema';
 
 export type TripAuth = { tripId: string; accessToken: string };
 
@@ -181,6 +181,25 @@ export function createApiClient(opts: ApiClientOptions) {
         a.accessToken,
       );
       return new Uint8Array(await res.arrayBuffer());
+    },
+
+    /** Owner only. Newest first, including revoked and expired links. */
+    async listLinks(a: TripAuth): Promise<{ links: TripLink[] }> {
+      return json(await request(`${trip(a.tripId)}/links`, a.accessToken));
+    },
+
+    /** Owner only. Returns the link row only: the caller keeps the secret. */
+    async createLink(a: TripAuth, body: CreateLinkRequest): Promise<TripLink> {
+      return json(
+        await request(`${trip(a.tripId)}/links`, a.accessToken, { method: 'POST', json: body }),
+      );
+    },
+
+    /** Owner only. Idempotent (204). */
+    async revokeLink(a: TripAuth, linkId: string): Promise<void> {
+      await request(`${trip(a.tripId)}/links/${encodeURIComponent(linkId)}`, a.accessToken, {
+        method: 'DELETE',
+      });
     },
 
     async geocode(a: TripAuth, q: string): Promise<{ results: Location[] }> {

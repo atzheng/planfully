@@ -1,5 +1,5 @@
 // Offline cache (CONTRACTS.md section 7, planfully-fh8.2). IndexedDB database 'planfully':
-//   trips   { tripId, secret, meta, lastSeq, openedAt }   key tripId
+//   trips   { tripId, secret, role, wrappedKey?, allowAttachments?, meta, lastSeq, openedAt }   key tripId
 //   records { tripId, seq, ...StoredRecord }              key [tripId, seq]; still sealed
 //   blobs   { blobId, tripId, bytes }                     key blobId; sealed bytes, index tripId
 //   queue   QueueItem (v2, fh8.3)                         key id (autoIncrement), index tripId; sealed payloads
@@ -8,13 +8,19 @@
 // (optimistic) records are never persisted.
 
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { StoredRecord, TripMeta } from '@planfully/shared';
+import type { StoredRecord, TripMeta, TripRole } from '@planfully/shared';
 import { isTempSeq } from '../trip/tempSeq';
 
 export type CachedTrip = {
   tripId: string;
   /** Base64url secret from the URL fragment, stored in plain form. */
   secret: string;
+  /** Role of the cached secret. Rows from before links (v2) are upgraded to 'owner'. */
+  role: TripRole;
+  /** base64url key wrapped for a link secret; link trips only. Opens the trip offline. */
+  wrappedKey?: string;
+  /** Link trips only. */
+  allowAttachments?: boolean;
   meta: TripMeta;
   /** Server cursor (latestSeq), not the max seq of cached records. */
   lastSeq: number;
@@ -120,8 +126,8 @@ export function createOfflineDb(
   };
   const db = async (): Promise<IDBPDatabase<PlanfullyDB>> => {
     if (handle) return handle;
-    opening ??= openDB<PlanfullyDB>(name, 2, {
-      upgrade(d, oldVersion) {
+    opening ??= openDB<PlanfullyDB>(name, 3, {
+      async upgrade(d, oldVersion, _newVersion, tx) {
         if (oldVersion < 1) {
           d.createObjectStore('trips', { keyPath: 'tripId' });
           d.createObjectStore('records', { keyPath: ['tripId', 'seq'] });
@@ -132,6 +138,14 @@ export function createOfflineDb(
             'tripId',
             'tripId',
           );
+        }
+        if (oldVersion < 3) {
+          // Every trip cached before links was opened with an owner secret.
+          let cur = await tx.objectStore('trips').openCursor();
+          while (cur) {
+            if (!cur.value.role) await cur.update({ ...cur.value, role: 'owner' });
+            cur = await cur.continue();
+          }
         }
       },
       blocking() {
@@ -204,6 +218,10 @@ export function createOfflineDb(
       await tx.objectStore('trips').put({
         tripId: s.tripId,
         secret,
+        // A cached meta from before links has no role: it was an owner.
+        role: s.meta.role ?? 'owner',
+        wrappedKey: s.meta.wrappedKey,
+        allowAttachments: s.meta.allowAttachments,
         meta: s.meta,
         lastSeq: s.lastSeq,
         openedAt: s.openedAt ?? new Date().toISOString(),

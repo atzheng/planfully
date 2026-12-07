@@ -15,18 +15,23 @@ import {
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import {
+  AccessError,
   decodeSecret,
+  deriveLinkKeys,
   deriveTripKeys,
   fold,
   getAllRecords,
   openRecords,
+  resolveTripAccess,
   StalledError,
+  unwrapLinkKeys,
   sealJson,
   toBase64,
   type Event,
   type OpenedRecord,
   type StoredRecord,
   type TripMeta,
+  type TripRole,
 } from '@planfully/shared';
 import * as realApi from '../lib/api';
 import { FULL_RESYNC_MS, getOfflineDb, safely, type OfflineDb } from '../offline/db';
@@ -62,6 +67,10 @@ export type TripState = {
   /** Server cursor: pass as `since` on the next fetch. */
   cursor: number;
   keys: TripKeys | null;
+  /** The caller's role, from the server (or the offline cache). Null until known. */
+  role: TripRole | null;
+  /** False for link roles whose link forbids attachments; true for owners and until known. */
+  allowAttachments: boolean;
   status: 'loading' | 'ready' | 'error';
   /** Fatal (status 'error') or, while ready, the last failed sync (kind 'network'). */
   error: TripError | null;
@@ -132,6 +141,7 @@ function mergeRecords(have: OpenedRecord[], add: OpenedRecord[]): OpenedRecord[]
 export { isTempSeq };
 
 export function toError(e: unknown): TripError {
+  if (e instanceof AccessError) return { kind: 'undecryptable', message: MESSAGES.undecryptable };
   if (e instanceof StalledError) return { kind: 'unknown', message: MESSAGES.stalled };
   if (e instanceof realApi.ApiError) {
     if (e.status === 401 || e.status === 403 || e.status === 404) {
@@ -159,14 +169,18 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
   let compactStarted = false;
   function maybeCompact() {
     const { postRecord, deleteRecord } = api;
+    // Compaction deletes and writes records: never for a read link (or while the role is unknown).
+    const role = store.getState().role;
+    if (role !== 'owner' && role !== 'write') return;
     if (compactStarted || !started || !postRecord || !deleteRecord) return;
     compactStarted = true;
     void compactTrip(store, { postRecord, deleteRecord }).then((ran) => {
       if (!ran) compactStarted = false;
     });
   }
-  // The raw fragment is only held until keys are derived.
+  // The raw fragment and decoded secret are only held until the trip's keys are resolved.
   let fragment: string | null = opts.fragment;
+  let secretBytes: Uint8Array | null = null;
   // The secret goes into the offline cache with the first snapshot of a valid trip, then is dropped.
   let cacheSecret: string | null = null;
   // Set after loading from the cache: the first sync also refreshes meta.
@@ -225,7 +239,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
   function prefetch() {
     const { getBlob } = api;
     const keys = store.getState().keys;
-    if (!cache || !getBlob || !keys || !auth) return;
+    if (!cache || !getBlob || !keys || !auth || !store.getState().allowAttachments) return;
     const todo = store
       .getState()
       .events.flatMap((e) => e.attachments)
@@ -251,10 +265,23 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
     }
 
     async function load() {
-      const { keys } = get();
-      if (!keys || !auth) return;
+      if (!auth) return;
       try {
-        const meta = await api.getTrip(auth);
+        let keys = get().keys;
+        let meta: TripMeta;
+        if (keys) {
+          meta = await api.getTrip(auth);
+        } else {
+          if (!secretBytes) return;
+          const acc = await resolveTripAccess(api, opts.tripId, secretBytes);
+          keys = {
+            privateKey: acc.privateKey,
+            publicKey: acc.publicKey,
+            accessToken: acc.accessToken,
+          };
+          meta = acc.meta;
+          set({ keys, role: acc.role, allowAttachments: acc.allowAttachments });
+        }
         const { opened, skipped, cursor, stored } = await fetchAll(keys, auth, 0);
         attempts = 0;
         if (skipped > 0 && opened.length === 0) {
@@ -278,6 +305,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
           offline: false,
         });
         metaStale = false;
+        secretBytes = null;
         // Sealed records are cached as received, including ones this client could not open.
         persist(stored, cursor, true);
         prefetch();
@@ -286,6 +314,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
         const err = toError(e);
         set({ status: 'error', error: err });
         markCacheRevoked(err);
+        if (err.kind !== 'network') secretBytes = null;
         if (err.kind === 'network' && started) {
           const delay = backoff[Math.min(attempts, backoff.length - 1)] ?? 30_000;
           attempts++;
@@ -301,8 +330,16 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
       if (!keys || !auth) return;
       try {
         if (metaStale) {
-          set({ meta: await api.getTrip(auth) });
+          // Refreshes role, wrappedKey and allowAttachments too. A cached trip was opened with
+          // keys of the same secret, so the resolved keys are not swapped in.
+          if (secretBytes) {
+            const acc = await resolveTripAccess(api, opts.tripId, secretBytes);
+            set({ meta: acc.meta, role: acc.role, allowAttachments: acc.allowAttachments });
+          } else {
+            set({ meta: await api.getTrip(auth) });
+          }
           metaStale = false;
+          secretBytes = null;
         }
         const full = resync;
         const {
@@ -342,7 +379,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
         const err = toError(e);
         // Keep showing the last data; a revoked link is fatal.
         const cur = get().error;
-        if (err.kind === 'unauthorized') {
+        if (err.kind === 'unauthorized' || err.kind === 'undecryptable') {
           set({ status: 'error', error: err });
           markCacheRevoked(err);
         } else {
@@ -355,7 +392,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
     function run(): Promise<void> {
       if (inflight) return inflight;
       const s = get();
-      if (!s.keys) return Promise.resolve();
+      if (!auth) return Promise.resolve();
       const p = (s.status === 'ready' ? syncOnce() : load()).finally(() => {
         inflight = null;
       });
@@ -372,6 +409,8 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
       cursor: 0,
       offline: false,
       keys: null,
+      role: null,
+      allowAttachments: true,
       status: 'loading',
       error: null,
       sync: () => {
@@ -446,7 +485,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
   });
 
   // Show the cached trip at once (before any network), then the first sync catches up.
-  async function hydrate(keys: TripKeys, frag: string) {
+  async function hydrate(secret: Uint8Array, accessToken: string, frag: string) {
     if (!cache) return;
     const cached = await safely(async () => {
       const t = await cache.getTrip(opts.tripId);
@@ -457,10 +496,33 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
     if (!cached || !started) return;
     // The network load may have won the race while the cache was slow: do not go backwards.
     if (store.getState().status !== 'loading') return;
+    // A row from before links has no role: it was an owner. A link trip opens by unwrapping the
+    // cached wrapped key with the fragment; if that fails, the cache is not used.
+    const role: TripRole = cached.t.role ?? cached.t.meta.role ?? 'owner';
+    let keys: TripKeys;
+    try {
+      if (role === 'owner') {
+        keys = await deriveTripKeys(secret);
+      } else {
+        const k = await unwrapLinkKeys(
+          secret,
+          opts.tripId,
+          cached.t.wrappedKey ?? cached.t.meta.wrappedKey,
+          cached.t.meta.publicKey,
+        );
+        keys = { ...k, accessToken };
+      }
+    } catch {
+      return;
+    }
     const { opened, skipped } = await openRecords(keys.privateKey, cached.stored);
     if (skipped > 0 && opened.length === 0) return;
+    if (!started || store.getState().status !== 'loading') return;
     const records = mergeRecords(opened, store.getState().records);
     store.setState({
+      keys,
+      role,
+      allowAttachments: role === 'owner' ? true : (cached.t.allowAttachments ?? false),
       meta: cached.t.meta,
       records,
       events: fold(records),
@@ -483,13 +545,16 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
     initPromise ??= (async () => {
       const frag = (fragment ?? '').replace(/^#/, '');
       try {
-        const keys = await deriveTripKeys(decodeSecret(frag));
-        auth = { tripId: opts.tripId, accessToken: keys.accessToken };
-        store.setState({ keys });
+        const secret = decodeSecret(frag);
+        // The token derivation is the same for owner and link secrets; the server's answer
+        // (the role) tells them apart, so keys come later (cache or resolveTripAccess).
+        const { accessToken } = await deriveLinkKeys(secret);
+        auth = { tripId: opts.tripId, accessToken };
+        secretBytes = secret;
         cacheSecret = frag;
         // The cache must never hold up the network load: give it a short head start only.
         await Promise.race([
-          hydrate(keys, frag),
+          hydrate(secret, accessToken, frag),
           new Promise((r) => setTimeout(r, HYDRATE_MAX_MS)),
         ]);
       } catch {
@@ -515,8 +580,8 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
     const replace = opts.onReplace;
     void (async () => {
       try {
-        const keys = await deriveTripKeys(decodeSecret(frag));
-        if (keys.accessToken === store.getState().keys?.accessToken) return;
+        const { accessToken } = await deriveLinkKeys(decodeSecret(frag));
+        if (accessToken === auth?.accessToken) return;
       } catch {
         // an invalid new fragment replaces the store too, which shows the bad-link error
       }
@@ -529,7 +594,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
       if (started) return;
       started = true;
       void init().then(() => {
-        if (started && store.getState().keys) void store.getState().sync();
+        if (started && auth) void store.getState().sync();
       });
       window.addEventListener('focus', onFocus);
       window.addEventListener('hashchange', onHashChange);

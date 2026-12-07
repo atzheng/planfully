@@ -192,3 +192,74 @@ test('getAllRecords throws StalledError when more is promised without progress',
   const getRecords = vi.fn().mockResolvedValue({ records: [], latestSeq: 4, more: true });
   await expect(getAllRecords({ getRecords }, auth, 4)).rejects.toBeInstanceOf(StalledError);
 });
+
+test('listLinks: GET with the owner token', async () => {
+  const links = [
+    {
+      linkId: 'l1',
+      role: 'read',
+      label: 'Agent',
+      allowAttachments: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      expiresAt: null,
+      revokedAt: null,
+    },
+  ];
+  reply({ links });
+  expect(await api.listLinks(auth)).toEqual({ links });
+  const { url, init } = call();
+  expect(url).toBe('/api/trips/abc/links');
+  expect(init.method).toBe('GET');
+  expect(init.headers['Authorization']).toBe('Bearer tok');
+});
+
+test('createLink: POST the body, returns the TripLink', async () => {
+  const link = {
+    linkId: 'l1',
+    role: 'write',
+    label: 'Sam',
+    allowAttachments: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2027-01-01T00:00:00.000Z',
+    revokedAt: null,
+  };
+  reply(link, 201);
+  const body = {
+    role: 'write' as const,
+    label: 'Sam',
+    expiresAt: '2027-01-01T00:00:00.000Z',
+    allowAttachments: true,
+    tokenHash: 'a'.repeat(64),
+    wrappedKey: 'w',
+  };
+  expect(await api.createLink(auth, body)).toEqual(link);
+  const { url, init } = call();
+  expect(url).toBe('/api/trips/abc/links');
+  expect(init.method).toBe('POST');
+  expect(init.headers['Authorization']).toBe('Bearer tok');
+  expect(JSON.parse(init.body as string)).toEqual(body);
+});
+
+test('createLink: 409 becomes ApiError', async () => {
+  reply({ error: 'conflict' }, 409);
+  await expect(
+    api.createLink(auth, {
+      role: 'read',
+      label: 'x',
+      allowAttachments: true,
+      tokenHash: 'a'.repeat(64),
+      wrappedKey: 'w',
+    }),
+  ).rejects.toMatchObject({ name: 'ApiError', status: 409, message: 'conflict' });
+});
+
+test('revokeLink: DELETE with an encoded link id; 404 is an ApiError', async () => {
+  reply(undefined, 204);
+  await api.revokeLink(auth, 'l/1');
+  const { url, init } = call();
+  expect(url).toBe('/api/trips/abc/links/l%2F1');
+  expect(init.method).toBe('DELETE');
+  expect(init.headers['Authorization']).toBe('Bearer tok');
+  reply({ error: 'not found' }, 404);
+  await expect(api.revokeLink(auth, 'zz')).rejects.toMatchObject({ status: 404 });
+});
