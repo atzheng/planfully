@@ -6,7 +6,7 @@ import { nextUp } from '../src/next';
 import { aliasIndex } from '../src/resolve';
 import { parseTripUrl } from '../src/url';
 import { dropEmpty } from '../src/compact';
-import { cancelled, dinner, ev, flight, fixtureEvents, hotel, museum } from './helpers';
+import { cancelled, dinner, ev, fixtureEvents, hotel, museum } from './helpers';
 
 const utc = (s: string) => Date.parse(s);
 const ids = (l: { id: string }[]) => l.map((e) => e.id);
