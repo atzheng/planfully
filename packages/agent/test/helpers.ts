@@ -155,6 +155,8 @@ export type FixtureOpts = {
   /** Extra undecryptable records. */
   junk?: number;
   pageSize?: number;
+  /** Owner meta without `role`, like a server from before links. */
+  legacyNoRole?: boolean;
   /** The secret the client presents (defaults to the right one). */
   clientSecret?: Uint8Array;
   tripId?: string;
@@ -211,11 +213,13 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     roster,
     createdAt: '2026-05-01T00:00:00.000Z',
   };
-  const full = { ...base, address: 'paris-abc123@example.com', allowedSenders: [] };
+  const full = { ...base, role: 'owner', address: 'paris-abc123@example.com', allowedSenders: [] };
   // Like the real Worker: no `role` field for the owner here (older servers) is not modelled;
   // links get role, wrappedKey and allowAttachments, and read links lose address and senders.
   const meta = !link
-    ? full
+    ? opts.legacyNoRole
+      ? (({ role: _r, ...rest }) => rest)(full)
+      : full
     : {
         ...(link.role === 'read' ? base : full),
         role: link.role,

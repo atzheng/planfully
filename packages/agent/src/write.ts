@@ -43,7 +43,8 @@ export const AGENT_NOTE = 'Added by agent';
 
 /** One-liner role gate. Read links (CONTRACTS.md section 11) must never reach a write. */
 function assertCanWrite(trip: { role: string }): void {
-  if (trip.role === 'read') {
+  // Fail closed: only owner and write may write; read and any unknown role are refused.
+  if (trip.role !== 'owner' && trip.role !== 'write') {
     throw new CliError('unauthorized', 'This link is read-only, so it cannot make changes.');
   }
 }
@@ -680,7 +681,7 @@ function mapWriteError(trip: Trip, e: unknown): CliError {
   if (e instanceof ApiError && e.status === 403) {
     return new CliError(
       'unauthorized',
-      'The server refused the write: this link cannot make changes.',
+      "The server refused the write (HTTP 403): the link's role or attachment setting does not allow it.",
     );
   }
   if (e instanceof ApiError && e.status === 413) {

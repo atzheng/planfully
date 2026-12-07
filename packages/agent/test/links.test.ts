@@ -30,6 +30,14 @@ describe('owner URL', () => {
   });
 });
 
+describe('owner URL against an older server', () => {
+  test('meta without role is treated as owner', async () => {
+    const f = await makeFixture({ legacyNoRole: true });
+    const s = await runJson(f, ['summary']);
+    expect(s.json).toMatchObject({ role: 'owner' });
+  });
+});
+
 describe('write link', () => {
   test('reads and writes', async () => {
     const f = await makeFixture({ link: { role: 'write' } });

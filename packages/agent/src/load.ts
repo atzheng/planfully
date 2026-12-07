@@ -82,7 +82,7 @@ export async function loadTrip(access: Access, fetchFn: FetchLike | undefined): 
   const client = createApiClient({ baseUrl: access.origin, fetch: fetchFn });
   const auth: TripAuth = { tripId: access.tripId, accessToken: access.accessToken };
   try {
-    const meta = access.meta ?? (await client.getTrip(auth));
+    const meta = access.meta;
     const { records } = await getAllRecords(client, auth, 0);
     const { events, opened, skipped } = await openTrip(access.privateKey, records);
     return {
