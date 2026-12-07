@@ -20,11 +20,14 @@ function validWrappedKey(s: string): boolean {
   }
 }
 
-/** Normalised ISO string, or null if `s` is not an ISO 8601 date-time in the future. */
+/** Longest expiry accepted. Also keeps stored values in the fixed-width `YYYY-MM-DDTHH:MM:SS.sssZ` form. */
+const MAX_EXPIRY_MS = 10 * 365 * 24 * 3600 * 1000;
+
+/** Normalised ISO string, or null if `s` is not an ISO 8601 date-time in the future and within 10 years. */
 function futureIso(s: string): string | null {
   if (!ISO_8601.test(s)) return null;
   const t = Date.parse(s);
-  if (!Number.isFinite(t) || t <= Date.now()) return null;
+  if (!Number.isFinite(t) || t <= Date.now() || t > Date.now() + MAX_EXPIRY_MS) return null;
   return new Date(t).toISOString();
 }
 

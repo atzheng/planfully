@@ -512,6 +512,26 @@ describe('link routes', () => {
     expect(((await res.json()) as { expiresAt: string }).expiresAt).toBe(t.toISOString());
   });
 
+  test('stored expiresAt is fixed-width UTC, even from an offset input', async () => {
+    const { trip, ownerToken } = await setup();
+    const res = await call(`/api/trips/${trip.id}/links`, {
+      method: 'POST',
+      token: ownerToken,
+      json: {
+        ...(await valid()),
+        expiresAt: '2999-01-01T00:00:00-05:00'.replace(
+          '2999',
+          String(new Date().getUTCFullYear() + 5),
+        ),
+      },
+    });
+    expect(res.status).toBe(201);
+    const row = await env.DB.prepare('SELECT expires_at FROM trip_links WHERE trip_id = ?')
+      .bind(trip.id)
+      .first<{ expires_at: string }>();
+    expect(row?.expires_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
   test('validation: 400 for bad shapes', async () => {
     const { trip, ownerToken } = await setup();
     const past = new Date(Date.now() - 1000).toISOString();
@@ -537,6 +557,11 @@ describe('link routes', () => {
       ['wrappedKey not base64url', { wrappedKey: `${'+'.repeat(40)}${'/'.repeat(42)}` }],
       ['wrappedKey padded', { wrappedKey: `${key(61)}=` }],
       ['expiresAt in the past', { expiresAt: past }],
+      ['expiresAt 9999 with -14:00 offset', { expiresAt: '9999-12-31T23:59:59-14:00' }],
+      [
+        'expiresAt beyond 10 years',
+        { expiresAt: new Date(Date.now() + 11 * 365 * 864e5).toISOString() },
+      ],
       ['expiresAt garbage', { expiresAt: 'tomorrow' }],
       ['expiresAt date only', { expiresAt: '2999-01-01' }],
       ['unknown field', { extra: 1 }],
