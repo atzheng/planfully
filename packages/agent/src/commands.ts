@@ -38,9 +38,11 @@ export type Ctx = {
   fetch: FetchLike | undefined;
   now: () => number;
   writeFile: (path: string, bytes: Uint8Array) => Promise<void>;
+  /** Reads a local file for `attach`. */
+  readFile: (path: string) => Promise<Uint8Array>;
 };
 
-function parse<const O extends ParseArgsOptionsConfig>(
+export function parse<const O extends ParseArgsOptionsConfig>(
   args: string[],
   options: O,
   min: number,

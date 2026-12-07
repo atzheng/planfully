@@ -247,3 +247,6 @@ export async function unwrapPrivateKey(
     ),
   );
 }
+
+/** The Worker rejects sealed blobs over 25 MB; sealing adds 61 bytes (version, key, nonce, tag). */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024 - 61;

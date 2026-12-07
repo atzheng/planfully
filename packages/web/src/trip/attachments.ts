@@ -2,7 +2,7 @@
 // are opened here with the trip's private key; the server never sees plaintext. Sealed bytes
 // are also kept in the offline cache (offline/db.ts), so an opened attachment works offline.
 
-import { open, seal, type Attachment } from '@planfully/shared';
+import { MAX_UPLOAD_BYTES, open, seal, type Attachment } from '@planfully/shared';
 import { getBlob, putBlob } from '../lib/api';
 import { getOfflineDb, safely, type OfflineDb } from '../offline/db';
 import type { TripQueue } from '../offline/queue';
@@ -49,8 +49,7 @@ export async function prefetchAttachments(
 
 // Upload (planfully-ecw.4).
 
-/** The Worker rejects sealed blobs over 25 MB; sealing adds 61 bytes (version, key, nonce, tag). */
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024 - 61;
+export { MAX_UPLOAD_BYTES };
 
 export type UploadContext = AttachmentContext & {
   publicKey: Uint8Array;

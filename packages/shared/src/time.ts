@@ -20,6 +20,27 @@ export function fromInstant(ms: number, tz: string): LocalTime {
   return { local: dt.toFormat("yyyy-MM-dd'T'HH:mm"), tz };
 }
 
+/** Combine date, time and zone inputs. Blank date and time give `undefined`; half-filled is an error. */
+export function buildLocalTime(
+  date: string,
+  time: string,
+  tz: string,
+): { value?: LocalTime; error?: string } {
+  if (!date && !time) return {};
+  if (!date) return { error: 'Enter a date' };
+  if (!time) return { error: 'Enter a time' };
+  const value = { local: `${date}T${time}`, tz };
+  try {
+    // A wall-clock time inside a DST gap does not exist; luxon would silently shift it.
+    if (fromInstant(toInstant(value), tz).local !== value.local) {
+      return { error: 'That time does not exist in this time zone (clocks skip it)' };
+    }
+  } catch {
+    return { error: 'Not a valid date and time' };
+  }
+  return { value };
+}
+
 /** 'YYYY-MM-DD' in the time's own zone. */
 export function dayKey(t: LocalTime): string {
   return t.local.slice(0, 10);
