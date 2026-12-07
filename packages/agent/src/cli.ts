@@ -17,10 +17,23 @@ const crash = (e: unknown) => {
 process.on('uncaughtException', crash);
 process.on('unhandledRejection', crash);
 
-process.exitCode = await run(process.argv.slice(2), {
-  ...io,
-  env: process.env,
-  writeFile: writeOutFile,
-  readFile: readInFile,
-  now: () => Date.now(),
-});
+if (process.argv[2] === 'mcp') {
+  // MCP over stdio: stdout is the transport, so logs go to stderr only.
+  const { createMcpServer } = await import('./mcp');
+  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
+  const server = createMcpServer({
+    env: process.env,
+    stderr: io.stderr,
+    writeFile: writeOutFile,
+    readFile: readInFile,
+    now: () => Date.now(),
+  });
+  await server.connect(new StdioServerTransport());
+} else
+  process.exitCode = await run(process.argv.slice(2), {
+    ...io,
+    env: process.env,
+    writeFile: writeOutFile,
+    readFile: readInFile,
+    now: () => Date.now(),
+  });

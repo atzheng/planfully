@@ -16,7 +16,8 @@ import {
 import { writeCmd } from './write';
 import { CliError, usageError } from './errors';
 import { help } from './help';
-import { loadTrip } from './load';
+import { loadTrip, type Trip } from './load';
+import type { Json } from './compact';
 import { redact, registerSecret, safeMessage } from './redact';
 import { resolveAccess } from './access';
 
@@ -58,6 +59,38 @@ export function printError(deps: Pick<Deps, 'stderr'>, e: unknown): number {
   return e instanceof CliError ? e.exit : 1;
 }
 
+/**
+ * Runs one command against a loaded trip. Shared by the CLI and the MCP server (mcp.ts), so
+ * both produce the same JSON from the same argv-style `args`. `command` is not `help`.
+ */
+export async function dispatch(
+  command: string,
+  trip: Trip,
+  args: string[],
+  ctx: Ctx,
+): Promise<Json> {
+  switch (command) {
+    case 'summary':
+      return summary(trip);
+    case 'events':
+      return eventsCmd(trip, args);
+    case 'event':
+      return eventCmd(trip, args);
+    case 'day':
+      return dayCmd(trip, args);
+    case 'next':
+      return nextCmd(trip, args, ctx);
+    case 'gaps':
+      return gapsCmd(trip, args);
+    case 'weather':
+      return await weatherCmd(trip, args, ctx);
+    case 'attachment':
+      return await attachmentCmd(trip, args, ctx);
+    default:
+      return await writeCmd(command, trip, args, ctx);
+  }
+}
+
 export async function run(argv: string[], deps: Deps): Promise<number> {
   try {
     const args = [...argv];
@@ -91,35 +124,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     };
     const trip = await loadTrip(await resolveAccess(urlArg), ctx.fetch);
 
-    let out;
-    switch (command) {
-      case 'summary':
-        out = summary(trip);
-        break;
-      case 'events':
-        out = eventsCmd(trip, args);
-        break;
-      case 'event':
-        out = eventCmd(trip, args);
-        break;
-      case 'day':
-        out = dayCmd(trip, args);
-        break;
-      case 'next':
-        out = nextCmd(trip, args, ctx);
-        break;
-      case 'gaps':
-        out = gapsCmd(trip, args);
-        break;
-      case 'weather':
-        out = await weatherCmd(trip, args, ctx);
-        break;
-      case 'attachment':
-        out = await attachmentCmd(trip, args, ctx);
-        break;
-      default:
-        out = await writeCmd(command, trip, args, ctx);
-    }
+    const out = await dispatch(command, trip, args, ctx);
     deps.stdout(redact(JSON.stringify(out)) + '\n');
     return 0;
   } catch (e) {
