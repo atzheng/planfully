@@ -17,6 +17,8 @@ import type { Access } from './access';
 import { safeMessage } from './redact';
 
 export type Trip = {
+  /** The API origin from the trip URL; used in error messages. */
+  origin: string;
   meta: TripMeta;
   events: Event[];
   opened: OpenedRecord[];
@@ -67,6 +69,7 @@ export async function loadTrip(access: Access, fetchFn: FetchLike | undefined): 
     const { records } = await getAllRecords(client, auth, 0);
     const { events, opened, skipped } = await openTrip(access.privateKey, records);
     return {
+      origin: access.origin,
       meta,
       events,
       opened,

@@ -6,13 +6,12 @@ import {
   TRANSIT_MODES,
   EventSchema,
   toInstant,
-  fromInstant,
+  buildLocalTime,
   type Event,
   type EventType,
   type TransitMode,
   type RecordBody,
   type Location,
-  type LocalTime,
 } from '@planfully/shared';
 
 /** Fields of an edit patch (CONTRACTS.md section 3): optional fields are `null` to clear them. */
@@ -64,7 +63,7 @@ export function isPlace(l: Location | undefined): boolean {
 export type FormErrors = Partial<Record<keyof FormValues | 'form', string>>;
 
 export const isTransport = (t: EventType): boolean => t === 'transit';
-export { EVENT_TYPES, TRANSIT_MODES };
+export { EVENT_TYPES, TRANSIT_MODES, buildLocalTime };
 
 export function browserZone(): string {
   try {
@@ -111,27 +110,6 @@ export function initialValues(initial: Partial<Event> = {}, fallbackTz?: string)
     status: initial.status ?? 'confirmed',
     notes: initial.notes ?? '',
   };
-}
-
-/** Combine date, time and zone inputs. Blank date and time give `undefined`; half-filled is an error. */
-export function buildLocalTime(
-  date: string,
-  time: string,
-  tz: string,
-): { value?: LocalTime; error?: string } {
-  if (!date && !time) return {};
-  if (!date) return { error: 'Enter a date' };
-  if (!time) return { error: 'Enter a time' };
-  const value = { local: `${date}T${time}`, tz };
-  try {
-    // A wall-clock time inside a DST gap does not exist; luxon would silently shift it.
-    if (fromInstant(toInstant(value), tz).local !== value.local) {
-      return { error: 'That time does not exist in this time zone (clocks skip it)' };
-    }
-  } catch {
-    return { error: 'Not a valid date and time' };
-  }
-  return { value };
 }
 
 /** Trimmed input, or the original string untouched when they match once trimmed. */

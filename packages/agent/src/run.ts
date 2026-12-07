@@ -13,6 +13,7 @@ import {
   weatherCmd,
   type Ctx,
 } from './commands';
+import { writeCmd } from './write';
 import { CliError, usageError } from './errors';
 import { help } from './help';
 import { loadTrip } from './load';
@@ -25,6 +26,7 @@ export type Deps = {
   stdout: (s: string) => void;
   stderr: (s: string) => void;
   writeFile: (path: string, bytes: Uint8Array) => Promise<void>;
+  readFile: (path: string) => Promise<Uint8Array>;
   now: () => number;
 };
 
@@ -38,6 +40,12 @@ export const COMMANDS = [
   'gaps',
   'weather',
   'attachment',
+  'add',
+  'edit',
+  'cancel',
+  'delete',
+  'restore',
+  'attach',
 ];
 
 const looksLikeUrl = (s: string) => /^https?:\/\//i.test(s);
@@ -75,7 +83,12 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
         'No trip URL. Pass it as the first argument ("https://host/t/<id>#<key>") or set PLANFULLY_TRIP_URL.',
       );
     }
-    const ctx: Ctx = { fetch: deps.fetch, now: deps.now, writeFile: deps.writeFile };
+    const ctx: Ctx = {
+      fetch: deps.fetch,
+      now: deps.now,
+      writeFile: deps.writeFile,
+      readFile: deps.readFile,
+    };
     const trip = await loadTrip(await resolveAccess(urlArg), ctx.fetch);
 
     let out;
@@ -101,10 +114,13 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
       case 'weather':
         out = await weatherCmd(trip, args, ctx);
         break;
-      default:
+      case 'attachment':
         out = await attachmentCmd(trip, args, ctx);
+        break;
+      default:
+        out = await writeCmd(command, trip, args, ctx);
     }
-    deps.stdout(JSON.stringify(out) + '\n');
+    deps.stdout(redact(JSON.stringify(out)) + '\n');
     return 0;
   } catch (e) {
     return printError(deps, e);

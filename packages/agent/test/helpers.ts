@@ -12,7 +12,23 @@ import {
   type RosterMember,
   type StoredRecord,
 } from '@planfully/shared';
+import { CliError } from '../src/errors';
 import type { Deps } from '../src/run';
+
+/** Geocode answers by lower-cased query; anything else finds nothing. */
+export const GEOCODE: Record<
+  string,
+  { name: string; address?: string; lat: number; lng: number }[]
+> = {
+  'musee d orsay': [
+    {
+      name: "Musee d'Orsay",
+      address: '1 Rue de la Legion d Honneur, Paris',
+      lat: 48.86,
+      lng: 2.3266,
+    },
+  ],
+};
 
 export const ORIGIN = 'http://localhost:8821';
 export const TRIP_ID = 'trip-1';
@@ -98,8 +114,16 @@ export type Fixture = {
   out: string[];
   err: string[];
   /** Every request the mock Worker saw. */
-  requests: { url: string; headers: Record<string, string>; body: string }[];
+  requests: { url: string; method: string; headers: Record<string, string>; body: string }[];
   written: { path: string; bytes: Uint8Array }[];
+  /** The Worker's stored records, blobs (sealed) and the keys, for checking what a write did. */
+  records: StoredRecord[];
+  blobs: Map<string, Uint8Array>;
+  privateKey: Uint8Array;
+  /** Files `readFile` can serve, by path. */
+  files: Map<string, Uint8Array>;
+  /** Requests that changed something (POST, PUT, DELETE). */
+  writes: () => Fixture['requests'];
 };
 
 export async function sealRecords(
@@ -158,6 +182,9 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     createdAt: '2026-05-01T00:00:00.000Z',
   };
   const requests: Fixture['requests'] = [];
+  const blobs = new Map<string, Uint8Array>();
+  const files = new Map<string, Uint8Array>();
+  let nextSeq = records.length + 1;
   const res = (status: number, body: unknown) => ({
     ok: status < 400,
     status,
@@ -166,7 +193,12 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     arrayBuffer: async () => (body as Uint8Array).slice().buffer as ArrayBuffer,
   });
   const fetch: FetchLike = async (url, init) => {
-    requests.push({ url, headers: { ...init.headers }, body: String(init.body ?? '') });
+    requests.push({
+      url,
+      method: init.method,
+      headers: { ...init.headers },
+      body: String(init.body ?? ''),
+    });
     const u = new URL(url);
     const m = /^\/api\/trips\/([^/]+)(\/.*)?$/.exec(u.pathname);
     if (!m || m[1] !== TRIP_ID) return res(404, { error: 'not found' });
@@ -175,7 +207,7 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     }
     const rest = m[2] ?? '';
     if (rest === '') return res(200, meta);
-    if (rest === '/records') {
+    if (rest === '/records' && init.method === 'GET') {
       const since = Number(u.searchParams.get('since') ?? 0);
       const after = records.filter((r) => r.seq > since);
       const size = opts.pageSize ?? 500;
@@ -187,7 +219,37 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
         more,
       });
     }
-    if (rest === `/blobs/${ATT_ID}`) return res(200, blob);
+    if (rest === '/records' && init.method === 'POST') {
+      const { ciphertext, dedupe } = JSON.parse(String(init.body)) as {
+        ciphertext: string;
+        dedupe?: string;
+      };
+      const seq = nextSeq++;
+      records.push({
+        seq,
+        dedupe: dedupe ?? null,
+        ciphertext,
+        createdAt: '2026-06-03T12:00:00.000Z',
+      });
+      return res(201, { seq });
+    }
+    const del = /^\/records\/(\d+)$/.exec(rest);
+    if (del && init.method === 'DELETE') {
+      const i = records.findIndex((r) => r.seq === Number(del[1]));
+      if (i >= 0) records.splice(i, 1);
+      return res(204, {});
+    }
+    const bm = /^\/blobs\/([^/]+)$/.exec(rest);
+    if (bm && init.method === 'PUT') {
+      blobs.set(bm[1] ?? '', init.body as Uint8Array);
+      return res(201, {});
+    }
+    if (bm && bm[1] === ATT_ID) return res(200, blob);
+    if (bm && blobs.has(bm[1] ?? '')) return res(200, blobs.get(bm[1] ?? '') as Uint8Array);
+    if (rest.startsWith('/geocode')) {
+      const q = u.searchParams.get('q') ?? '';
+      return res(200, { results: GEOCODE[q.toLowerCase()] ?? [] });
+    }
     return res(404, { error: 'not found' });
   };
 
@@ -202,12 +264,22 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
     err,
     requests,
     written,
+    records,
+    blobs,
+    files,
+    privateKey: keys.privateKey,
+    writes: () => requests.filter((r) => ['POST', 'PUT', 'DELETE'].includes(r.method)),
     deps: {
       env: {},
       fetch,
       stdout: (s) => void out.push(s),
       stderr: (s) => void err.push(s),
       writeFile: async (path, bytes) => void written.push({ path, bytes }),
+      readFile: async (path) => {
+        const b = files.get(path);
+        if (!b) throw new CliError('usage', `Cannot read ${path} (ENOENT).`, 2);
+        return b;
+      },
       now: () => NOW,
     },
   };
@@ -216,6 +288,8 @@ export async function makeFixture(opts: FixtureOpts = {}): Promise<Fixture> {
 /** Runs the CLI and parses stdout. */
 export async function runJson(f: Fixture, args: string[]) {
   const { run } = await import('../src/run');
+  f.out.length = 0;
+  f.err.length = 0;
   const code = await run([f.url, ...args], f.deps);
   const stdout = f.out.join('');
   return { code, stdout, json: stdout ? JSON.parse(stdout) : undefined, stderr: f.err.join('') };
