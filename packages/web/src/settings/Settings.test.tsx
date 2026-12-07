@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { TripMeta } from '@planfully/shared';
+import type { TripMeta, TripRole } from '@planfully/shared';
 
 const META: TripMeta = {
   id: 't1',
@@ -24,6 +24,8 @@ const state = {
   status: 'ready',
   error: null,
   keys: { accessToken: 'tok' },
+  role: 'owner' as TripRole | null,
+  allowAttachments: true,
   events: [{ id: 'e1', participants: ['a'] }],
   setMeta,
 };
@@ -35,6 +37,8 @@ import { Settings } from './Settings';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  state.role = 'owner';
+  state.meta = META;
   setMeta.mockReset();
   fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
     const patch = JSON.parse(init.body) as Partial<TripMeta>;
@@ -119,4 +123,25 @@ test('removing a referenced member asks for confirmation', () => {
   // Unreferenced member goes straight away.
   fireEvent.click(screen.getByRole('button', { name: 'Remove Bo' }));
   expect(screen.queryByLabelText('Name of Bo')).toBeNull();
+});
+
+test('a read link sees the roster but no edit controls, senders or trip address', () => {
+  state.role = 'read';
+  const { address: _a, allowedSenders: _s, ...rest } = META;
+  state.meta = { ...rest, role: 'read' };
+  renderIt();
+  expect(screen.getByTestId('roster-readonly').textContent).toContain('Ann');
+  expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
+  expect(screen.queryByLabelText('New traveller name')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  expect(screen.queryByText('Allowed senders')).toBeNull();
+  expect(screen.queryByText('Trip email address')).toBeNull();
+});
+
+test('a write link keeps the editing controls and the trip address', () => {
+  state.role = 'write';
+  renderIt();
+  expect(screen.getByLabelText('New traveller name')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+  expect(screen.getByText('Trip email address')).toBeTruthy();
 });
