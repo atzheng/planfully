@@ -38,7 +38,9 @@ import { LANE_MODES } from '../timeline/layout';
 import { validZone } from '../timeline/model';
 import { referenceMs, zoneSummary } from '../timeline/zones';
 import { getTripQueue } from '../offline/queue';
+import { useCapabilities } from '../trip/capabilities';
 import { useTrip, useTripStore } from '../trip/store';
+import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { Menu, type MenuItem } from '../ui/Menu';
@@ -63,6 +65,7 @@ function ThemeIcon({ setting }: { setting: ThemeSetting }) {
 function TripInfo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const meta = useTrip((s) => s.meta);
   const count = useTrip((s) => s.events.length);
+  const { canSeeTripEmail } = useCapabilities();
   return (
     <Sheet open={open} onClose={onClose} label="Trip info">
       <div className={styles.info}>
@@ -70,7 +73,7 @@ function TripInfo({ open, onClose }: { open: boolean; onClose: () => void }) {
         <dl className={styles.infoList}>
           <dt>Events</dt>
           <dd>{count}</dd>
-          {meta?.address && (
+          {canSeeTripEmail && meta?.address && (
             <>
               <dt>Forward emails to</dt>
               <dd>{meta.address}</dd>
@@ -100,7 +103,9 @@ export function AppBar({ view, setView }: { view: View; setView: (v: View) => vo
   const events = useTrip((s) => s.events);
   const status = useTrip((s) => s.status);
   const store = useTripStore();
-  const waiting = useTrip((s) => (s.queueStalled ? s.pending : 0));
+  const { canUpload, readOnly } = useCapabilities();
+  // A read link never queues; do not show state left over from the owner's session.
+  const waiting = useTrip((s) => (s.queueStalled && s.role !== 'read' ? s.pending : 0));
   const accessLost = useTrip((s) => s.queueAccessLost);
   const api = useFilterState();
   const exporter = useExport();
@@ -127,7 +132,7 @@ export function AppBar({ view, setView }: { view: View; setView: (v: View) => vo
   const zone = validZone(tzRaw, browserZone());
 
   const items: MenuItem[] = [
-    ...(status === 'ready'
+    ...(status === 'ready' && canUpload
       ? [
           {
             label: 'Add receipt',
@@ -255,6 +260,11 @@ export function AppBar({ view, setView }: { view: View; setView: (v: View) => vo
                   )}
                 />
               </h1>
+              {readOnly && (
+                <Badge tone="neutral" className={styles.viewOnly} data-testid="view-only">
+                  View only
+                </Badge>
+              )}
               {summary && (
                 <button
                   type="button"

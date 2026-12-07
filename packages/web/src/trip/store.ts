@@ -48,6 +48,7 @@ export type TripError = { kind: TripErrorKind; message: string };
 export const MESSAGES = {
   badLink: 'This link is missing its key',
   unauthorized: 'Trip not found or wrong key',
+  linkRevoked: 'This link has been revoked or has expired. Ask the trip owner for a new one.',
   undecryptable: "This link's key doesn't open this trip's data.",
   stalled: 'The server sent an incomplete response.',
   network: 'Could not reach the server. Retrying...',
@@ -151,6 +152,14 @@ export function toError(e: unknown): TripError {
     return { kind: 'unknown', message: e.message };
   }
   return { kind: 'network', message: MESSAGES.network };
+}
+
+/** A refusal on a link trip (known role) most likely means the link was revoked or has expired. */
+export function describeError(err: TripError, role: TripRole | null): TripError {
+  if (err.kind === 'unauthorized' && (role === 'read' || role === 'write')) {
+    return { kind: 'unauthorized', message: MESSAGES.linkRevoked };
+  }
+  return err;
 }
 
 export function createTripStore(opts: TripStoreOptions): TripStore {
@@ -317,7 +326,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
         prefetch();
         maybeCompact();
       } catch (e) {
-        const err = toError(e);
+        const err = describeError(toError(e), get().role);
         set({ status: 'error', error: err });
         markCacheRevoked(err);
         if (err.kind !== 'network') secretBytes = null;
@@ -382,7 +391,7 @@ export function createTripStore(opts: TripStoreOptions): TripStore {
         prefetch();
         maybeCompact();
       } catch (e) {
-        const err = toError(e);
+        const err = describeError(toError(e), get().role);
         // Keep showing the last data; a revoked link is fatal.
         const cur = get().error;
         if (err.kind === 'unauthorized' || err.kind === 'undecryptable') {

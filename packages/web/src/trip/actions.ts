@@ -5,6 +5,7 @@
 
 import { useMemo } from 'react';
 import type { Event, RecordBody } from '@planfully/shared';
+import { ReadOnlyError, capabilities } from './capabilities';
 import { getTripQueue, type TripQueue } from '../offline/queue';
 import { useTripStore, type TripStore } from './store';
 
@@ -28,11 +29,18 @@ export type ActionOptions = {
 export function createTripActions(store: TripStore, opts: ActionOptions = {}): TripActions {
   // Each write is shown at once, sealed, appended to the persistent queue and sent in order. A
   // network failure leaves it queued (and visible); only a refusal rolls it back and rejects.
-  const write = (body: RecordBody): Promise<void> =>
-    (opts.queue ?? getTripQueue(store)).enqueueRecord(body);
+  // A read link rejects up front with a clear error (the queue would refuse too).
+  const write = (body: RecordBody): Promise<void> => {
+    const { role, allowAttachments } = store.getState();
+    if (role !== null && !capabilities(role, allowAttachments).canWrite) {
+      return Promise.reject(new ReadOnlyError());
+    }
+    return (opts.queue ?? getTripQueue(store)).enqueueRecord(body);
+  };
 
   return {
     async putEvent(input) {
+      if (store.getState().role === 'read') throw new ReadOnlyError();
       // Explicit undefined values must not override the defaults.
       const given = Object.fromEntries(
         Object.entries(input).filter(([, v]) => v !== undefined),
